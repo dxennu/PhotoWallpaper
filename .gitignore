@@ -1,0 +1,28 @@
+# Build output
+/bin/*
+!/bin/.gitkeep
+/lib/
+/tests/build/
+*.exe
+*.o
+*.ppu
+
+# Lazarus session and backups
+*.lps
+*.bak
+*~
+backup/
+
+# Application data
+settings.json
+photo-index.json
+state.json
+wallpaper-*.jpg
+task-*.xml
+PhotoWallpaper.log*
+*.tmp
+*.building
+*.new
+
+# macOS
+.DS_Store

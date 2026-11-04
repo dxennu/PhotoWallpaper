@@ -1,0 +1,320 @@
+unit MainForm;
+
+{$mode objfpc}{$H+}{$codepage utf8}
+
+interface
+
+uses Classes, SysUtils, Forms, Controls, Graphics, Dialogs, StdCtrls,
+  ExtCtrls, ComCtrls, Grids, PhotoCore, PhotoIndexer, PhotoPlatform;
+
+type
+  TMainWindow = class(TForm)
+    AddFolderButton: TButton;
+    AutoCheck: TCheckBox;
+    CancelIndexButton: TButton;
+    ChangeButton: TButton;
+    CurrentFolderEdit: TEdit;
+    DatesGrid: TStringGrid;
+    DatesGroup: TGroupBox;
+    FolderDialog: TSelectDirectoryDialog;
+    FolderGroup: TGroupBox;
+    FolderList: TListBox;
+    HeadingLabel: TLabel;
+    IndexButton: TButton;
+    IndexGroup: TGroupBox;
+    IndexInfoLabel: TLabel;
+    LogButton: TButton;
+    ModeCombo: TComboBox;
+    ModeLabel: TLabel;
+    ProgressBar: TProgressBar;
+    ProgressLabel: TLabel;
+    ProgressTimer: TTimer;
+    RemoveFolderButton: TButton;
+    SaveButton: TButton;
+    ScheduleGroup: TGroupBox;
+    StatusMemo: TMemo;
+    SubtitleLabel: TLabel;
+    TotalLabel: TLabel;
+    procedure AddFolderButtonClick(Sender: TObject);
+    procedure CancelIndexButtonClick(Sender: TObject);
+    procedure ChangeButtonClick(Sender: TObject);
+    procedure FormCloseQuery(Sender: TObject; var CanClose: Boolean);
+    procedure FormCreate(Sender: TObject);
+    procedure FormDestroy(Sender: TObject);
+    procedure IndexButtonClick(Sender: TObject);
+    procedure LogButtonClick(Sender: TObject);
+    procedure ProgressTimerTimer(Sender: TObject);
+    procedure RemoveFolderButtonClick(Sender: TObject);
+    procedure SaveButtonClick(Sender: TObject);
+  private
+    FIndex: TPhotoIndex;
+    FWorker: TIndexThread;
+    FIndexLock: TAppMutex;
+    FCloseAfterIndex: Boolean;
+    procedure RefreshIndex;
+    procedure SetBusy(Value: Boolean);
+    procedure Status(const AText: string);
+    procedure StoreConfiguration;
+  end;
+
+var MainWindow: TMainWindow;
+
+implementation
+
+uses Windows, ShellApi, PhotoStorage, PhotoScheduler, PhotoEngine;
+
+{$R *.lfm}
+
+procedure TMainWindow.Status(const AText: string);
+begin
+  StatusMemo.Text := AText;
+end;
+
+procedure TMainWindow.FormCreate(Sender: TObject);
+var Settings: TAppSettings;
+begin
+  DatesGrid.Cells[0, 0] := UTF8String('Дата');
+  DatesGrid.Cells[1, 0] := UTF8String('Фотографий');
+  FIndex := TPhotoIndex.Create;
+  ModeCombo.ItemIndex := 0;
+  try
+    Settings := LoadSettings;
+    try
+      FolderList.Items.Assign(Settings.Folders);
+      ModeCombo.ItemIndex := Ord(Settings.Mode);
+      AutoCheck.Checked := Settings.AutoEnabled;
+    finally Settings.Free; end;
+    FreeAndNil(FIndex);
+    FIndex := LoadIndex(AppFile(IndexName));
+    if FIndex.Count = 0 then
+      Status(UTF8String('Добавьте папки с фотографиями и нажмите «Проиндексировать фото».'))
+    else Status(UTF8String('Индекс загружен. Сканирование папок выполняется только по кнопке.'));
+  except
+    on E: Exception do
+    begin
+      if FIndex = nil then FIndex := TPhotoIndex.Create;
+      Status(UTF8String('Ошибка чтения данных: ') + E.Message);
+      LogMessage(StatusMemo.Text);
+    end;
+  end;
+  RefreshIndex;
+  SetBusy(False);
+end;
+
+procedure TMainWindow.FormDestroy(Sender: TObject);
+begin
+  FWorker.Free;
+  FIndexLock.Free;
+  FIndex.Free;
+end;
+
+procedure TMainWindow.RefreshIndex;
+var D: Integer;
+begin
+  DatesGrid.BeginUpdate;
+  try
+    DatesGrid.RowCount := CalendarDays + 1;
+    for D := 1 to CalendarDays do
+    begin
+      DatesGrid.Cells[0, D] := FormatDateTime('dd.mm', CalendarDate(D));
+      DatesGrid.Cells[1, D] := IntToStr(FIndex.DayCount(D));
+    end;
+    DatesGrid.Row := DateCalendarDay(Date);
+  finally DatesGrid.EndUpdate; end;
+  TotalLabel.Caption := Format(UTF8String('В индексе: %d фотографий'), [FIndex.Count]);
+  if FIndex.IndexedAt = '' then IndexInfoLabel.Caption := UTF8String('Индекс ещё не создан')
+  else IndexInfoLabel.Caption := UTF8String('Последняя индексация: ') + StringReplace(FIndex.IndexedAt, 'T', ' ', []);
+end;
+
+procedure TMainWindow.SetBusy(Value: Boolean);
+begin
+  AddFolderButton.Enabled := not Value;
+  RemoveFolderButton.Enabled := not Value;
+  IndexButton.Enabled := not Value;
+  SaveButton.Enabled := not Value;
+  ChangeButton.Enabled := not Value;
+  ModeCombo.Enabled := not Value;
+  AutoCheck.Enabled := not Value;
+  CancelIndexButton.Enabled := Value;
+  ProgressBar.Visible := Value;
+  ProgressTimer.Enabled := Value;
+end;
+
+procedure TMainWindow.AddFolderButtonClick(Sender: TObject);
+var I: Integer; Path: string;
+begin
+  if not FolderDialog.Execute then Exit;
+  Path := ExpandFileName(FolderDialog.FileName);
+  for I := 0 to FolderList.Items.Count - 1 do
+    if NormalizedPath(FolderList.Items[I]) = NormalizedPath(Path) then Exit;
+  FolderList.Items.Add(Path);
+  Status(UTF8String('Список папок изменён. Индекс обновится после нажатия «Проиндексировать фото».'));
+end;
+
+procedure TMainWindow.RemoveFolderButtonClick(Sender: TObject);
+begin
+  if FolderList.ItemIndex >= 0 then FolderList.Items.Delete(FolderList.ItemIndex);
+  Status(UTF8String('Список папок изменён. Индекс обновится после нажатия «Проиндексировать фото».'));
+end;
+
+procedure TMainWindow.StoreConfiguration;
+var Settings, PreviousSettings: TAppSettings; State: TAppState; Lock: TAppMutex;
+begin
+  Lock := TAppMutex.Create('update');
+  try
+    if not Lock.Acquired then raise Exception.Create(UTF8String('Сейчас выполняется смена обоев. Повторите сохранение.'));
+    Settings := TAppSettings.Create;
+    PreviousSettings := nil;
+    try
+      PreviousSettings := LoadSettings;
+      Settings.Folders.Assign(FolderList.Items);
+      Settings.Mode := TChangeMode(ModeCombo.ItemIndex);
+      Settings.AutoEnabled := AutoCheck.Checked;
+      State := LoadState;
+      try
+        ApplySchedule(Settings, State);
+        SaveSettings(Settings);
+      except
+        { Restore the previous tasks if a registration or disk write failed. }
+        on E: Exception do
+        begin
+          try ApplySchedule(PreviousSettings, State);
+          except on RollbackError: Exception do LogMessage(UTF8String('Откат Планировщика: ') + RollbackError.Message); end;
+          raise;
+        end;
+      end;
+    finally
+      PreviousSettings.Free;
+      Settings.Free;
+    end;
+  finally Lock.Free; end;
+end;
+
+procedure TMainWindow.SaveButtonClick(Sender: TObject);
+begin
+  Screen.Cursor := crHourGlass;
+  try
+    try
+      StoreConfiguration;
+      if AutoCheck.Checked then Status(UTF8String('Настройки сохранены. Задания Windows: ') + ScheduleTaskPrefix + '-Session / -Check')
+      else Status(UTF8String('Настройки сохранены. Автоматическая смена отключена.'));
+    except
+      on E: Exception do
+      begin
+        Status(UTF8String('Не удалось сохранить настройки: ') + E.Message);
+        LogMessage(StatusMemo.Text);
+        MessageDlg(UTF8String('Настройки'), StatusMemo.Text, mtError, [mbOK], 0);
+      end;
+    end;
+  finally Screen.Cursor := crDefault; end;
+end;
+
+procedure TMainWindow.IndexButtonClick(Sender: TObject);
+begin
+  if FolderList.Items.Count = 0 then
+  begin
+    MessageDlg(UTF8String('Индексация'), UTF8String('Добавьте хотя бы одну папку с фотографиями.'), mtInformation, [mbOK], 0);
+    Exit;
+  end;
+  try
+    StoreConfiguration;
+    FIndexLock := TAppMutex.Create('index');
+    if not FIndexLock.Acquired then
+    begin
+      FreeAndNil(FIndexLock);
+      raise Exception.Create(UTF8String('Индексация уже запущена в другой копии приложения.'));
+    end;
+    FWorker := TIndexThread.Create(FolderList.Items, AppFile(IndexName));
+    SetBusy(True);
+    Status(UTF8String('Идёт индексация. Старый индекс остаётся доступен до завершения.'));
+    FWorker.Start;
+  except
+    on E: Exception do
+    begin
+      FreeAndNil(FWorker);
+      FreeAndNil(FIndexLock);
+      SetBusy(False);
+      Status(UTF8String('Не удалось начать индексацию: ') + E.Message);
+      LogMessage(StatusMemo.Text);
+    end;
+  end;
+end;
+
+procedure TMainWindow.CancelIndexButtonClick(Sender: TObject);
+begin
+  if FWorker <> nil then
+  begin
+    FWorker.Cancel;
+    CancelIndexButton.Enabled := False;
+    Status(UTF8String('Останавливаю индексацию. Предыдущий индекс будет сохранён.'));
+  end;
+end;
+
+procedure TMainWindow.ProgressTimerTimer(Sender: TObject);
+var P: TIndexProgress;
+begin
+  if FWorker = nil then Exit;
+  P := FWorker.Progress;
+  CurrentFolderEdit.Text := P.CurrentFolder;
+  ProgressLabel.Caption := Format(UTF8String('Обработано JPEG: %d   В индекс: %d   Без даты: %d   Ошибок: %d'),
+    [P.Processed, P.Indexed, P.WithoutDate, P.Errors]);
+  if not P.Done then Exit;
+  FWorker.WaitFor;
+  if P.Cancelled then
+  begin
+    Status(UTF8String('Индексация остановлена. Предыдущий индекс сохранён.') + LineEnding + P.ErrorMessage);
+  end
+  else
+  begin
+    FreeAndNil(FIndex);
+    FIndex := FWorker.TakeIndex;
+    RefreshIndex;
+    Status(Format(UTF8String('Готово. Обработано: %d. Добавлено: %d. Без даты: %d. Ошибок: %d.'),
+      [P.Processed, P.Indexed, P.WithoutDate, P.Errors]));
+    if P.Errors > 0 then Status(StatusMemo.Text + LineEnding + UTF8String('Последняя ошибка: ') + P.ErrorMessage);
+  end;
+  LogMessage(StatusMemo.Text);
+  FreeAndNil(FWorker);
+  FreeAndNil(FIndexLock);
+  SetBusy(False);
+  if FCloseAfterIndex then Close;
+end;
+
+procedure TMainWindow.ChangeButtonClick(Sender: TObject);
+var MessageText: string;
+begin
+  Screen.Cursor := crHourGlass;
+  ChangeButton.Enabled := False;
+  try
+    try
+      RunWallpaper(rrManual, MessageText);
+      Status(MessageText);
+    except
+      on E: Exception do
+      begin
+        Status(UTF8String('Не удалось сменить обои: ') + E.Message);
+        LogMessage(StatusMemo.Text);
+      end;
+    end;
+  finally
+    ChangeButton.Enabled := True;
+    Screen.Cursor := crDefault;
+  end;
+end;
+
+procedure TMainWindow.LogButtonClick(Sender: TObject);
+begin
+  ShellExecuteW(Handle, 'open', PWideChar(UTF8Decode(AppDirectory)), nil, nil, SW_SHOWNORMAL);
+end;
+
+procedure TMainWindow.FormCloseQuery(Sender: TObject; var CanClose: Boolean);
+begin
+  CanClose := FWorker = nil;
+  if not CanClose then
+  begin
+    FCloseAfterIndex := True;
+    CancelIndexButtonClick(nil);
+  end;
+end;
+
+end.
