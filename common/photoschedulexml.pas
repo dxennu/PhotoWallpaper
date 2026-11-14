@@ -7,6 +7,7 @@ interface
 uses PhotoCompat, SysUtils, PhotoCore;
 
 function SessionTaskXML(const Exe, WorkDir, SID: string): string;
+function TrayTaskXML(const Exe, WorkDir, SID: string): string;
 function CheckTaskXML(const Exe, WorkDir, SID: string; Mode: TChangeMode;
   NextRunLocal: TDateTime): string;
 
@@ -21,7 +22,7 @@ begin
   Result := StringReplace(Result, '''', '&apos;', [rfReplaceAll]);
 end;
 
-function TaskXML(const Exe, WorkDir, SID, Triggers, Reason: string): string;
+function TaskXML(const Exe, WorkDir, SID, Triggers, Arguments, TimeLimit: string): string;
 begin
   Result := '<?xml version="1.0" encoding="UTF-16"?>' + sLineBreak +
     '<Task version="1.3" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">' +
@@ -37,9 +38,9 @@ begin
     '<IdleSettings><StopOnIdleEnd>false</StopOnIdleEnd><RestartOnIdle>false</RestartOnIdle></IdleSettings>' +
     '<AllowStartOnDemand>true</AllowStartOnDemand><Enabled>true</Enabled>' +
     '<Hidden>false</Hidden><RunOnlyIfIdle>false</RunOnlyIfIdle><WakeToRun>false</WakeToRun>' +
-    '<ExecutionTimeLimit>PT10M</ExecutionTimeLimit><Priority>7</Priority></Settings>' +
+    '<ExecutionTimeLimit>' + TimeLimit + '</ExecutionTimeLimit><Priority>7</Priority></Settings>' +
     '<Actions Context="CurrentUser"><Exec><Command>' + X(Exe) + '</Command>' +
-    '<Arguments>--auto --reason=' + Reason + '</Arguments>' +
+    '<Arguments>' + X(Arguments) + '</Arguments>' +
     '<WorkingDirectory>' + X(WorkDir) + '</WorkingDirectory></Exec></Actions></Task>';
 end;
 
@@ -53,7 +54,15 @@ begin
     '</UserId><Delay>PT10S</Delay></LogonTrigger>' +
     '<EventTrigger><Enabled>true</Enabled><Subscription>' + X(Query) +
     '</Subscription><Delay>PT10S</Delay></EventTrigger>';
-  Result := TaskXML(Exe, WorkDir, SID, Triggers, 'session');
+  Result := TaskXML(Exe, WorkDir, SID, Triggers, '--auto --reason=session', 'PT10M');
+end;
+
+function TrayTaskXML(const Exe, WorkDir, SID: string): string;
+var Triggers: string;
+begin
+  Triggers := '<LogonTrigger><Enabled>true</Enabled><UserId>' + X(SID) +
+    '</UserId><Delay>PT10S</Delay></LogonTrigger>';
+  Result := TaskXML(Exe, WorkDir, SID, Triggers, '--tray', 'PT0S');
 end;
 
 function CheckTaskXML(const Exe, WorkDir, SID: string; Mode: TChangeMode;
@@ -68,7 +77,7 @@ begin
       '<StartBoundary>' + FormatDateTime('yyyy-mm-dd"T"hh:nn:ss', NextRunLocal) + '</StartBoundary>' +
       '<Repetition><Interval>PT3H</Interval>' +
       '<StopAtDurationEnd>false</StopAtDurationEnd></Repetition></TimeTrigger>';
-  Result := TaskXML(Exe, WorkDir, SID, Triggers, 'check');
+  Result := TaskXML(Exe, WorkDir, SID, Triggers, '--auto --reason=check', 'PT10M');
 end;
 
 end.

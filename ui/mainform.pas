@@ -5,12 +5,14 @@ unit MainForm;
 interface
 
 uses PhotoCompat, Classes, SysUtils, Forms, Controls, Graphics, Dialogs, StdCtrls,
-  ExtCtrls, ComCtrls, Grids, PhotoCore, PhotoIndexer, PhotoPlatform;
+  ExtCtrls, ComCtrls, Grids, {$IFNDEF FPC}Messages,{$ENDIF}
+  PhotoCore, PhotoIndexer, PhotoPlatform, PhotoTray;
 
 type
   TMainWindow = class(TForm)
     AddFolderButton: TButton;
-    AutoCheck: TCheckBox;
+    EnableAutoButton: TButton;
+    DisableAutoButton: TButton;
     CancelIndexButton: TButton;
     ChangeButton: TButton;
     CurrentFolderEdit: TEdit;
@@ -35,6 +37,8 @@ type
     StatusMemo: TMemo;
     SubtitleLabel: TLabel;
     TotalLabel: TLabel;
+    procedure EnableAutoButtonClick(Sender: TObject);
+    procedure DisableAutoButtonClick(Sender: TObject);
     procedure AddFolderButtonClick(Sender: TObject);
     procedure CancelIndexButtonClick(Sender: TObject);
     procedure ChangeButtonClick(Sender: TObject);
@@ -50,18 +54,33 @@ type
     FIndex: TPhotoIndex;
     FWorker: TIndexThread;
     FIndexLock: TAppMutex;
-    FCloseAfterIndex: Boolean;
+    FCloseAfterIndex, FExitRequested, FAutoEnabled: Boolean;
+    FTray: TPhotoTray;
+    procedure ShowFromTray(Sender: TObject);
+    procedure ChangeFromTray(Sender: TObject);
+    procedure ExitFromTray(Sender: TObject);
+    procedure MinimizeToTray(Sender: TObject);
+    procedure HideInTray;
+    function GetTrayAvailable: Boolean;
     procedure RefreshIndex;
     procedure SetBusy(Value: Boolean);
     procedure Status(const AText: string);
-    procedure StoreConfiguration;
+    procedure StoreConfiguration(AutoEnabled: Boolean);
+    procedure EnsureTray;
+    procedure RefreshAutoStatus;
+    {$IFNDEF FPC}
+  protected
+    procedure WndProc(var Message: TMessage); override;
+    {$ENDIF}
+  public
+    property TrayAvailable: Boolean read GetTrayAvailable;
   end;
 
 var MainWindow: TMainWindow;
 
 implementation
 
-uses Windows, {$IFNDEF FPC}Messages, FileCtrl,{$ENDIF} ShellApi, PhotoStorage, PhotoScheduler, PhotoEngine;
+uses Windows, {$IFNDEF FPC}FileCtrl,{$ENDIF} ShellApi, PhotoStorage, PhotoScheduler, PhotoEngine;
 
 {$IFDEF FPC}{$R *.lfm}{$ELSE}{$R *.dfm}{$ENDIF}
 
@@ -82,7 +101,7 @@ begin
     try
       FolderList.Items.Assign(Settings.Folders);
       ModeCombo.ItemIndex := Ord(Settings.Mode);
-      AutoCheck.Checked := Settings.AutoEnabled;
+      FAutoEnabled := Settings.AutoEnabled;
     finally Settings.Free; end;
     FreeAndNil(FIndex);
     FIndex := LoadIndex(AppFile(IndexName));
@@ -99,10 +118,87 @@ begin
   end;
   RefreshIndex;
   SetBusy(False);
+  RefreshAutoStatus;
+  try
+    EnsureTray;
+  except
+    on E: Exception do
+    begin
+      Status(PhotoText('Не удалось создать значок в трее: ') + E.Message);
+      LogMessage(StatusMemo.Text);
+    end;
+  end;
 end;
+
+procedure TMainWindow.EnsureTray;
+begin
+  if not FAutoEnabled or (FTray <> nil) then Exit;
+  FTray := TPhotoTray.Create(ShowFromTray, ChangeFromTray, ExitFromTray);
+  FTray.ChangeEnabled := ChangeButton.Enabled;
+  Application.OnMinimize := MinimizeToTray;
+end;
+
+procedure TMainWindow.RefreshAutoStatus;
+begin
+  if FAutoEnabled then
+    ScheduleGroup.Caption := PhotoText('Автоматическая смена — автозапуск включён')
+  else ScheduleGroup.Caption := PhotoText('Автоматическая смена — автозапуск выключен');
+end;
+
+function TMainWindow.GetTrayAvailable: Boolean;
+begin
+  Result := (FTray <> nil) and FTray.Available;
+end;
+
+procedure TMainWindow.HideInTray;
+begin
+  Hide;
+  {$IFNDEF FPC}ShowWindow(Application.Handle, SW_HIDE);{$ENDIF}
+end;
+
+procedure TMainWindow.MinimizeToTray(Sender: TObject);
+begin
+  if TrayAvailable then HideInTray;
+end;
+
+procedure TMainWindow.ShowFromTray(Sender: TObject);
+begin
+  Application.Restore;
+  {$IFNDEF FPC}ShowWindow(Application.Handle, SW_SHOW);{$ENDIF}
+  if WindowState = wsMinimized then WindowState := wsNormal;
+  Show;
+  BringToFront;
+  SetForegroundWindow(Handle);
+end;
+
+procedure TMainWindow.ChangeFromTray(Sender: TObject);
+begin
+  if not ChangeButton.Enabled then Exit;
+  ChangeButtonClick(Sender);
+end;
+
+procedure TMainWindow.ExitFromTray(Sender: TObject);
+begin
+  DisableAutoButtonClick(Sender);
+end;
+
+{$IFNDEF FPC}
+procedure TMainWindow.WndProc(var Message: TMessage);
+begin
+  { VCL asks CloseQuery on logoff. Hiding in the tray must not veto Windows shutdown. }
+  if Message.Msg = WM_QUERYENDSESSION then
+  begin
+    Message.Result := 1;
+    Exit;
+  end;
+  inherited WndProc(Message);
+end;
+{$ENDIF}
 
 procedure TMainWindow.FormDestroy(Sender: TObject);
 begin
+  Application.OnMinimize := nil;
+  FreeAndNil(FTray);
   FWorker.Free;
   FIndexLock.Free;
   FIndex.Free;
@@ -140,8 +236,9 @@ begin
   IndexButton.Enabled := not Value;
   SaveButton.Enabled := not Value;
   ChangeButton.Enabled := not Value;
+  if FTray <> nil then FTray.ChangeEnabled := not Value;
   ModeCombo.Enabled := not Value;
-  AutoCheck.Enabled := not Value;
+  EnableAutoButton.Enabled := not Value;
   CancelIndexButton.Enabled := Value;
   ProgressBar.Visible := Value;
   {$IFNDEF FPC}
@@ -176,10 +273,10 @@ begin
   Status(PhotoText('Список папок изменён. Индекс обновится после нажатия «Проиндексировать фото».'));
 end;
 
-procedure TMainWindow.StoreConfiguration;
+procedure TMainWindow.StoreConfiguration(AutoEnabled: Boolean);
 var Settings, PreviousSettings: TAppSettings; State: TAppState; Lock: TAppMutex;
 begin
-  Lock := TAppMutex.Create('update');
+  Lock := TAppMutex.Create('update', 10000);
   try
     if not Lock.Acquired then raise Exception.Create(PhotoText('Сейчас выполняется смена обоев. Повторите сохранение.'));
     Settings := TAppSettings.Create;
@@ -188,11 +285,12 @@ begin
       PreviousSettings := LoadSettings;
       Settings.Folders.Assign(FolderList.Items);
       Settings.Mode := TChangeMode(ModeCombo.ItemIndex);
-      Settings.AutoEnabled := AutoCheck.Checked;
-      State := LoadState;
+      Settings.AutoEnabled := AutoEnabled;
+      if AutoEnabled then State := LoadState else State := EmptyState;
       try
         ApplySchedule(Settings, State);
         SaveSettings(Settings);
+        FAutoEnabled := AutoEnabled;
       except
         { Restore the previous tasks if a registration or disk write failed. }
         on E: Exception do
@@ -209,13 +307,64 @@ begin
   finally Lock.Free; end;
 end;
 
+procedure TMainWindow.EnableAutoButtonClick(Sender: TObject);
+begin
+  Screen.Cursor := crHourGlass;
+  try
+    try
+      StoreConfiguration(True);
+      RefreshAutoStatus;
+      EnsureTray;
+      Status(PhotoText('Автозапуск и автоматическая смена включены. Значок PhotoWallpaper доступен в трее.'));
+      if not TrayAvailable then
+        Status(PhotoText('Автозапуск включён. Ожидаю готовности трея Windows; окно пока остаётся открытым.'));
+    except
+      on E: Exception do
+      begin
+        RefreshAutoStatus;
+        Status(PhotoText('Не удалось включить автозапуск: ') + E.Message);
+        LogMessage(StatusMemo.Text);
+        MessageDlg(StatusMemo.Text, mtError, [mbOK], 0);
+      end;
+    end;
+  finally Screen.Cursor := crDefault; end;
+end;
+
+procedure TMainWindow.DisableAutoButtonClick(Sender: TObject);
+begin
+  Screen.Cursor := crHourGlass;
+  try
+    try
+      { Hold the same lock as the wallpaper engine through task removal and
+        saving AutoEnabled=False. Already queued --auto runs then do nothing. }
+      StoreConfiguration(False);
+      RefreshAutoStatus;
+      FExitRequested := True;
+      DisableAutoButton.Enabled := False;
+      LogMessage(PhotoText('Автозапуск и автоматическая смена отключены. Завершение приложения.'));
+      Close;
+    except
+      on E: Exception do
+      begin
+        ShowFromTray(nil);
+        RefreshAutoStatus;
+        Status(PhotoText('Не удалось отключить автозапуск; приложение осталось открытым: ') + E.Message);
+        LogMessage(StatusMemo.Text);
+        MessageDlg(StatusMemo.Text, mtError, [mbOK], 0);
+      end;
+    end;
+  finally Screen.Cursor := crDefault; end;
+end;
+
 procedure TMainWindow.SaveButtonClick(Sender: TObject);
 begin
   Screen.Cursor := crHourGlass;
   try
     try
-      StoreConfiguration;
-      if AutoCheck.Checked then Status(PhotoText('Настройки сохранены. Задания Windows: ') + ScheduleTaskPrefix + '-Session / -Check')
+      StoreConfiguration(FAutoEnabled);
+      RefreshAutoStatus;
+      EnsureTray;
+      if FAutoEnabled then Status(PhotoText('Настройки сохранены. Задания Windows: ') + ScheduleTaskPrefix + '-Session / -Check / -Tray')
       else Status(PhotoText('Настройки сохранены. Автоматическая смена отключена.'));
     except
       on E: Exception do
@@ -236,7 +385,7 @@ begin
     Exit;
   end;
   try
-    StoreConfiguration;
+    StoreConfiguration(FAutoEnabled);
     FIndexLock := TAppMutex.Create('index');
     if not FIndexLock.Acquired then
     begin
@@ -304,19 +453,22 @@ var MessageText: string;
 begin
   Screen.Cursor := crHourGlass;
   ChangeButton.Enabled := False;
+  if FTray <> nil then FTray.ChangeEnabled := False;
   try
     try
-      RunWallpaper(rrManual, MessageText);
+      if not RunWallpaper(rrManual, MessageText) then ShowFromTray(nil);
       Status(MessageText);
     except
       on E: Exception do
       begin
+        ShowFromTray(nil);
         Status(PhotoText('Не удалось сменить обои: ') + E.Message);
         LogMessage(StatusMemo.Text);
       end;
     end;
   finally
-    ChangeButton.Enabled := True;
+    ChangeButton.Enabled := FWorker = nil;
+    if FTray <> nil then FTray.ChangeEnabled := ChangeButton.Enabled;
     Screen.Cursor := crDefault;
   end;
 end;
@@ -328,6 +480,12 @@ end;
 
 procedure TMainWindow.FormCloseQuery(Sender: TObject; var CanClose: Boolean);
 begin
+  if not FExitRequested and TrayAvailable then
+  begin
+    HideInTray;
+    CanClose := False;
+    Exit;
+  end;
   CanClose := FWorker = nil;
   if not CanClose then
   begin

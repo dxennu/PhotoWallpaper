@@ -13,7 +13,8 @@ procedure RemoveSchedule;
 
 implementation
 
-uses PhotoProcess, DateUtils, Windows, PhotoStorage, PhotoPlatform, PhotoScheduleXML;
+uses PhotoProcess, DateUtils, Windows, ActiveX, ComObj, Variants,
+  PhotoStorage, PhotoPlatform, PhotoScheduleXML;
 
 function ScheduleTaskPrefix: string;
 begin
@@ -48,12 +49,44 @@ begin
       [Suffix, Code, Trim(Output)]);
 end;
 
+function TaskExists(const Name: string): Boolean;
+var Service, Folder, Task: OleVariant; InitResult: HRESULT;
+begin
+  { schtasks reports the same nonzero exit code for "absent" and access/service
+    errors. Use the built-in COM API only to disambiguate a failed query. }
+  InitResult := CoInitialize(nil);
+  if (InitResult < 0) and (Cardinal(InitResult) <> $80010106 {RPC_E_CHANGED_MODE}) then
+    OleCheck(InitResult);
+  try
+    Service := CreateOleObject('Schedule.Service');
+    try
+      Service.Connect;
+      Folder := Service.GetFolder(WideString('\'));
+      try
+        Task := Folder.GetTask(PhotoWide(Name));
+        Result := True;
+      except
+        on E: EOleSysError do
+          if Cardinal(E.ErrorCode) = $80070002 {HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND)} then
+            Result := False
+          else raise;
+      end;
+    finally
+      Task := Unassigned;
+      Folder := Unassigned;
+      Service := Unassigned;
+    end;
+  finally
+    if InitResult >= 0 then CoUninitialize;
+  end;
+end;
+
 procedure DeleteTask(const Suffix: string);
 var Output: string; Code: Integer;
 begin
   { Only query/delete task names belonging to this EXE path and Windows user. }
   Code := RunSchTasks(['/Query', '/TN', ScheduleTaskPrefix + '-' + Suffix], Output);
-  if Code <> 0 then Exit; // An absent task is already in the requested state.
+  if (Code <> 0) and not TaskExists(ScheduleTaskPrefix + '-' + Suffix) then Exit;
   Code := RunSchTasks(['/Delete', '/TN', ScheduleTaskPrefix + '-' + Suffix, '/F'], Output);
   if Code <> 0 then raise Exception.Create(PhotoText('Не удалось удалить задание: ') + Trim(Output));
 end;
@@ -62,6 +95,7 @@ procedure RemoveSchedule;
 begin
   DeleteTask('Session');
   DeleteTask('Check');
+  DeleteTask('Tray');
 end;
 
 function NextRun(const State: TAppState): TDateTime;
@@ -90,6 +124,7 @@ begin
   InstallTask('Session', SessionTaskXML(ExpandFileName(ParamStr(0)), AppDirectory, UserSID));
   InstallTask('Check', CheckTaskXML(ExpandFileName(ParamStr(0)), AppDirectory,
     UserSID, Settings.Mode, NextRun(State)));
+  InstallTask('Tray', TrayTaskXML(ExpandFileName(ParamStr(0)), AppDirectory, UserSID));
 end;
 
 end.

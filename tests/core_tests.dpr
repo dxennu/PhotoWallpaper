@@ -121,6 +121,26 @@ begin
   finally Index.Free; end;
 end;
 
+procedure TestManualCandidates;
+var Index: TPhotoIndex; P: TPhoto; Items: TIntegerArray; Today: TDateTime;
+begin
+  Today := EncodeDate(2026, 11, 14);
+  Index := TPhotoIndex.Create;
+  try
+    P.FileName := WorkDir + 'today.jpg';
+    P.TakenAt := EncodeDate(2018, 11, 14); P.Orientation := 1;
+    Index.Add(P);
+    Items := Index.CandidatesForDistance(Today, 0, P.FileName);
+    Check((Length(Items) = 1) and (Items[0] = 0), 'the only photo today can replace itself');
+    P.FileName := WorkDir + 'another.jpg';
+    Index.Add(P);
+    Items := Index.CandidatesForDistance(Today, 0, WorkDir + 'today.jpg');
+    Check((Length(Items) = 2) and (Items[0] = 1), 'manual candidates prefer another photo of the same date');
+    Items := Index.CandidatesForDistance(Today + 1, 1, WorkDir + 'today.jpg');
+    Check((Length(Items) = 2) and (Items[0] = 1), 'manual fallback uses the same nearest-day pool');
+  finally Index.Free; end;
+end;
+
 procedure TestTiming;
 var S: TAppState; T, UTC: TDateTime;
 begin
@@ -195,6 +215,18 @@ begin
   S := CheckTaskXML('C:\App.exe', 'C:\', 'S-1-5-21-123', cmThreeHours, EncodeDate(2026, 10, 29) + 0.5);
   Check((Pos('<Interval>PT3H</Interval>', S) > 0) and
     (Pos('2026-10-29T12:00:00', S) > 0), 'three-hour timer boundary and repetition');
+  Check((Pos('--auto --reason=check', S) > 0) and
+    (Pos('<ExecutionTimeLimit>PT10M</ExecutionTimeLimit>', S) > 0), 'wallpaper checks remain short-lived');
+  S := TrayTaskXML('C:\A&B\App.exe', 'C:\A&B', 'S-1-5-21-123');
+  Check((Pos('<Arguments>--tray</Arguments>', S) > 0) and (Pos('--auto', S) = 0),
+    'resident task only launches the tray');
+  Check((Pos('<LogonTrigger>', S) > 0) and (Pos('TimeTrigger', S) = 0) and
+    (Pos('EventTrigger', S) = 0), 'tray starts at logon without extra wallpaper triggers');
+  Check(Pos('<ExecutionTimeLimit>PT0S</ExecutionTimeLimit>', S) > 0,
+    'resident tray has no scheduler time limit');
+  Check((Pos('<LogonType>InteractiveToken</LogonType>', S) > 0) and
+    (Pos('<WakeToRun>false</WakeToRun>', S) > 0) and (Pos('A&amp;B', S) > 0),
+    'tray runs as the logged-in user, escapes paths and never wakes the computer');
 end;
 
 procedure TestJSON;
@@ -308,6 +340,7 @@ begin
   try
     TestExif;
     TestSelectionAndStorage;
+    TestManualCandidates;
     TestTiming;
     TestJSON;
     TestSharedText;
