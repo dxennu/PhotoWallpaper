@@ -5,7 +5,7 @@ unit PhotoTray;
 
 interface
 
-uses Windows, Classes, SysUtils, PhotoCompat;
+uses Windows, {$IFNDEF FPC}Messages,{$ENDIF} Classes, SysUtils, PhotoCompat;
 
 type
   TPhotoTray = class
