@@ -1,10 +1,11 @@
 program CoreTests;
 
-{$mode objfpc}{$H+}{$codepage utf8}
+{$APPTYPE CONSOLE}
+{$I ..\common\photocompiler.inc}
 
 uses
   {$IFDEF UNIX}cthreads,{$ENDIF}
-  Classes, SysUtils, DateUtils, PhotoCore, PhotoExif, PhotoStorage,
+  PhotoCompat, PhotoJSON, Classes, SysUtils, DateUtils, PhotoCore, PhotoExif, PhotoStorage,
   PhotoIndexer, PhotoScheduleXML;
 
 var Passed: Integer = 0; WorkDir: string;
@@ -18,7 +19,7 @@ end;
 
 procedure MakeExif(const FileName, Capture: string; Little: Boolean;
   Orientation: Integer; InvalidOffset: Boolean = False; IncludeOriginal: Boolean = True);
-var B: TBytes; S: TFileStream; I: Integer;
+var B: TPhotoBytes; S: TFileStream; I: Integer;
   procedure W16(P, V: Integer);
   begin
     if Little then begin B[P] := V and 255; B[P + 1] := (V shr 8) and 255; end
@@ -123,7 +124,7 @@ end;
 procedure TestTiming;
 var S: TAppState; T, UTC: TDateTime;
 begin
-  S := Default(TAppState);
+  S := EmptyState;
   T := EncodeDate(2026, 10, 29) + EncodeTime(10, 0, 0, 0);
   UTC := T - 3 / 24;
   Check(ShouldChange(cmDaily, rrCheck, S, T, UTC), 'first automatic run changes');
@@ -147,7 +148,7 @@ procedure TestIndexer;
 var Folders: TStringList; Worker: TIndexThread; P: TIndexProgress;
   Root, Child, OutputFile, Before: string; Loaded: TPhotoIndex;
 begin
-  Root := WorkDir + 'photos'; Child := Root + DirectorySeparator + 'sub';
+  Root := WorkDir + 'photos'; Child := Root + PathDelim + 'sub';
   ForceDirectories(Child);
   MakeExif(Root + '/a.JPG', '2018:08:15 13:14:15', True, 1);
   MakeExif(Child + '/b.jpeg', '2020:02:29 00:00:00', False, 6);
@@ -159,7 +160,7 @@ begin
     Folders.Add(Root); Folders.Add(Child);
     Worker := TIndexThread.Create(Folders, OutputFile);
     try
-      Worker.Start; Worker.WaitFor; P := Worker.Progress;
+      Worker.StartScanning; Worker.WaitFor; P := Worker.Progress;
       Check(P.Done and not P.Cancelled and (P.Processed = 3) and
         (P.Indexed = 2) and (P.WithoutDate = 1), 'recursive scan, overlapping roots, JPEG filtering and counters');
     finally Worker.Free; end;
@@ -168,13 +169,13 @@ begin
     Before := ReadTextFile(OutputFile);
     Worker := TIndexThread.Create(Folders, OutputFile);
     try
-      Worker.Cancel; Worker.Start; Worker.WaitFor;
+      Worker.Cancel; Worker.StartScanning; Worker.WaitFor;
       Check(Worker.Progress.Cancelled and (ReadTextFile(OutputFile) = Before), 'cancel preserves old index');
     finally Worker.Free; end;
     Folders.Add(WorkDir + 'missing-root');
     Worker := TIndexThread.Create(Folders, OutputFile);
     try
-      Worker.Start; Worker.WaitFor;
+      Worker.StartScanning; Worker.WaitFor;
       Check(Worker.Progress.Cancelled and (ReadTextFile(OutputFile) = Before), 'unavailable root preserves old index');
     finally Worker.Free; end;
   finally Folders.Free; end;
@@ -196,15 +197,121 @@ begin
     (Pos('2026-10-29T12:00:00', S) > 0), 'three-hour timer boundary and repetition');
 end;
 
+procedure TestJSON;
+var V: TJSONData; Obj, RoundTrip: TJSONObject; S: string; Sep: Char;
+  procedure Reject(const Text, Name: string);
+  var Bad: TJSONData;
+  begin
+    try
+      Bad := GetJSON(Text);
+      Bad.Free;
+      Check(False, Name);
+    except on E: EReadError do Check(True, Name); end;
+  end;
+begin
+  V := GetJSON('{"name":"A\\B\"C\nD\u0045","number":-12.5e2,"yes":true,"items":["x"],"nothing":null}');
+  try
+    Obj := TJSONObject(V);
+    Check(Obj.Get('name', '') = 'A\B"C'#10'DE', 'JSON escaped strings');
+    Check(Abs(Obj.Get('number', 0.0) + 1250) < 0.001, 'JSON exponent number');
+    Check(Obj.Get('yes', False) and (Obj.Arrays['items'].Strings[0] = 'x'), 'JSON boolean and array');
+    Check(Obj.Get('missing', 7) = 7, 'JSON missing member default');
+  finally V.Free; end;
+  Sep := DecimalSeparator;
+  Obj := TJSONObject.Create;
+  try
+    DecimalSeparator := ',';
+    Obj.Add('time', 45594.25);
+    Obj.Add('path', 'C:\Photos & App\a.jpg');
+    S := Obj.FormatJSON;
+    Check(Pos('45594.25', S) > 0, 'JSON decimal point independent of locale');
+    RoundTrip := TJSONObject(GetJSON(S));
+    try
+      Check(Abs(RoundTrip.Get('time', 0.0) - 45594.25) < 0.00001, 'JSON floating-point timestamp round trip');
+      Check(RoundTrip.Get('path', '') = 'C:\Photos & App\a.jpg', 'JSON Windows path round trip');
+    finally RoundTrip.Free; end;
+  finally
+    DecimalSeparator := Sep;
+    Obj.Free;
+  end;
+  V := GetJSON('{"text":"\uD83D\uDE00"}');
+  try
+    Check(Pos('\uD83D\uDE00', V.FormatJSON) > 0, 'JSON surrogate pair preserved');
+  finally V.Free; end;
+  V := GetJSON('{"text":"'#$F0#$9F#$98#$80'"}');
+  try
+    Check(Pos('\uD83D\uDE00', V.FormatJSON) > 0, 'JSON four-byte UTF-8 supported without modern RTL');
+  finally V.Free; end;
+  Reject('{"x":1,"x":2}', 'JSON duplicate member rejected');
+  Reject('[1,]', 'JSON trailing array comma rejected');
+  Reject('{"x":1,}', 'JSON trailing object comma rejected');
+  Reject('01', 'JSON leading zero rejected');
+  Reject('1.', 'JSON incomplete fraction rejected');
+  Reject('1e+', 'JSON incomplete exponent rejected');
+  Reject('true false', 'JSON trailing data rejected');
+  Reject('"\q"', 'JSON invalid escape rejected');
+  Reject('"\uD800"', 'JSON unpaired high surrogate rejected');
+  Reject('"\uDC00"', 'JSON unpaired low surrogate rejected');
+  Reject('"\uZZZZ"', 'JSON invalid hex rejected');
+  Reject('"unterminated', 'JSON truncated string rejected');
+  Reject('"'#1'"', 'JSON control character rejected');
+  Reject('"'#$C0#$AF'"', 'JSON invalid UTF-8 rejected');
+  Reject(StringOfChar('[', 70) + '0' + StringOfChar(']', 70), 'JSON nesting limit');
+end;
+
+procedure TestSharedText;
+var W: WideString; S: string; Obj, Loaded: TJSONObject; Arr: TJSONData;
+begin
+  W := 'Фотографии';
+  S := PhotoText(W);
+  Check(PhotoText('Фотографии') = S, 'CP1251 source literals use application encoding');
+  {$IFDEF FPC}
+  Check(PhotoWide(S) = W, 'UTF-8 text round trip for LCL and Windows APIs');
+  Check(PhotoUTF8(S) = UTF8Encode(W), 'UTF-8 log text is not encoded twice');
+  {$ELSE}
+  Check(S = string(W), 'VCL text uses the current Windows ANSI code page');
+  Check(PhotoWide(S) = WideString(S), 'VCL text converts to UTF-16 for Windows APIs');
+  {$ENDIF}
+  Obj := TJSONObject.Create;
+  try
+    Obj.Add(S, S);
+    Loaded := TJSONObject(GetJSON(Obj.FormatJSON));
+    try
+      Check(Loaded.Get(S, '') = S, 'non-ASCII JSON keys and values round trip');
+      Arr := GetJSON('[' + JSONStringLiteral(S) + ']');
+      try
+        Check(TJSONArray(Arr).Strings[0] = S, 'streamed JSON preserves non-ASCII text');
+      finally Arr.Free; end;
+    finally Loaded.Free; end;
+  finally Obj.Free; end;
+  {$IFDEF FPC}
+  Check(SizeOf(TPhotoUInt) = SizeOf(Pointer), 'GDI+ token has pointer size');
+  {$ELSE}
+  Check(SizeOf(TPhotoUInt) = 4, 'Delphi 7 GDI+ token is 32-bit');
+  {$ENDIF}
+end;
+
+procedure TestCommandArguments;
+begin
+  Check(QuoteWindowsArg('') = '""', 'empty Windows argument');
+  Check(QuoteWindowsArg('C:\My Photos\app.exe') = '"C:\My Photos\app.exe"', 'Windows path with spaces');
+  Check(QuoteWindowsArg('C:\') = '"C:\\"', 'Windows trailing backslash');
+  Check(QuoteWindowsArg('a"b') = '"a\"b"', 'Windows embedded quote');
+  Check(QuoteWindowsArg('x\"y') = '"x\\\"y"', 'Windows backslash before quote');
+end;
+
 begin
   Randomize;
-  WorkDir := IncludeTrailingPathDelimiter(GetTempDir(False)) +
-    'PhotoWallpaper-tests-' + IntToHex(Random(MaxInt), 8) + DirectorySeparator;
+  WorkDir := IncludeTrailingPathDelimiter(PhotoTempDirectory) +
+    'PhotoWallpaper-tests-' + IntToHex(Random(MaxInt), 8) + PathDelim;
   ForceDirectories(WorkDir);
   try
     TestExif;
     TestSelectionAndStorage;
     TestTiming;
+    TestJSON;
+    TestSharedText;
+    TestCommandArguments;
     TestIndexer;
     TestScheduleXML;
     WriteLn('All ', Passed, ' checks passed.');

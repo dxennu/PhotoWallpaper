@@ -1,13 +1,14 @@
 program ExportSchedulerXML;
 
-{$mode objfpc}{$H+}
+{$APPTYPE CONSOLE}
+{$I ..\common\photocompiler.inc}
 
-uses Classes, SysUtils, PhotoCore, PhotoScheduleXML;
+uses PhotoCompat, Classes, SysUtils, PhotoCore, PhotoScheduleXML;
 
 procedure Save(const Name, XML: string);
-var Stream: TFileStream; Text: UnicodeString; BOM: Word;
+var Stream: TFileStream; Text: WideString; BOM: Word;
 begin
-  Text := UTF8Decode(XML);
+  Text := PhotoWide(XML);
   BOM := $FEFF;
   Stream := TFileStream.Create(IncludeTrailingPathDelimiter(ParamStr(1)) + Name, fmCreate);
   try

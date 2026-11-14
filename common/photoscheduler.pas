@@ -1,10 +1,10 @@
 unit PhotoScheduler;
 
-{$mode objfpc}{$H+}{$codepage utf8}
+{$I photocompiler.inc}
 
 interface
 
-uses Classes, SysUtils, PhotoCore;
+uses PhotoCompat, Classes, SysUtils, PhotoCore;
 
 function ScheduleTaskPrefix: string;
 procedure ApplySchedule(Settings: TAppSettings; const State: TAppState);
@@ -13,17 +13,17 @@ procedure RemoveSchedule;
 
 implementation
 
-uses Process, DateUtils, Windows, PhotoStorage, PhotoPlatform, PhotoScheduleXML;
+uses PhotoProcess, DateUtils, Windows, PhotoStorage, PhotoPlatform, PhotoScheduleXML;
 
 function ScheduleTaskPrefix: string;
 begin
-  Result := 'PhotoWallpaper-' + InstallationID;
+  Result := PhotoAppPrefix + InstallationID;
 end;
 
 procedure WriteXML(const FileName, XML: string);
-var Stream: TFileStream; Text: UnicodeString; BOM: Word;
+var Stream: TFileStream; Text: WideString; BOM: Word;
 begin
-  Text := UTF8Decode(XML);
+  Text := PhotoWide(XML);
   BOM := $FEFF;
   Stream := TFileStream.Create(FileName, fmCreate);
   try
@@ -33,51 +33,8 @@ begin
 end;
 
 function RunSchTasks(const Args: array of string; out Output: string): Integer;
-var P: TProcess; I, N: Integer; Buffer: array[0..4095] of Byte;
-  Part: RawByteString; WideOutput: UnicodeString; Started: QWord;
-  procedure Drain;
-  begin
-    while P.Output.NumBytesAvailable > 0 do
-    begin
-      N := P.Output.Read(Buffer, SizeOf(Buffer));
-      if N <= 0 then Break;
-      SetString(Part, PAnsiChar(@Buffer[0]), N);
-      Output := Output + Part;
-    end;
-  end;
 begin
-  P := TProcess.Create(nil);
-  try
-    P.Executable := SystemExe('schtasks.exe');
-    for I := Low(Args) to High(Args) do P.Parameters.Add(Args[I]);
-    P.Options := [poUsePipes, poStderrToOutPut, poNoConsole];
-    Output := '';
-    P.Execute;
-    Started := GetTickCount64;
-    while P.Running do
-    begin
-      Drain;
-      if GetTickCount64 - Started > 30000 then
-      begin
-        P.Terminate(1);
-        raise Exception.Create(UTF8String('РџР»Р°РЅРёСЂРѕРІС‰РёРє РЅРµ РѕС‚РІРµС‚РёР» Р·Р° 30 СЃРµРєСѓРЅРґ'));
-      end;
-      Sleep(20);
-    end;
-    Drain;
-    Result := P.ExitStatus;
-    { schtasks writes text in the console OEM code page. }
-    if Output <> '' then
-    begin
-      N := MultiByteToWideChar(CP_OEMCP, 0, PChar(Output), Length(Output), nil, 0);
-      if N > 0 then
-      begin
-        SetLength(WideOutput, N);
-        MultiByteToWideChar(CP_OEMCP, 0, PChar(Output), Length(Output), PWideChar(WideOutput), N);
-        Output := UTF8Encode(WideOutput);
-      end;
-    end;
-  finally P.Free; end;
+  Result := RunConsoleProcess(SystemExe('schtasks.exe'), Args, Output);
 end;
 
 procedure InstallTask(const Suffix, XML: string);
@@ -87,7 +44,7 @@ begin
   WriteXML(FileName, XML);
   Code := RunSchTasks(['/Create', '/TN', ScheduleTaskPrefix + '-' + Suffix, '/XML', FileName, '/F'], Output);
   if Code <> 0 then
-    raise Exception.CreateFmt(UTF8String('РќРµ СѓРґР°Р»РѕСЃСЊ Р·Р°СЂРµРіРёСЃС‚СЂРёСЂРѕРІР°С‚СЊ Р·Р°РґР°РЅРёРµ %s (РєРѕРґ %d): %s'),
+    raise Exception.CreateFmt(PhotoText('Не удалось зарегистрировать задание %s (код %d): %s'),
       [Suffix, Code, Trim(Output)]);
 end;
 
@@ -98,7 +55,7 @@ begin
   Code := RunSchTasks(['/Query', '/TN', ScheduleTaskPrefix + '-' + Suffix], Output);
   if Code <> 0 then Exit; // An absent task is already in the requested state.
   Code := RunSchTasks(['/Delete', '/TN', ScheduleTaskPrefix + '-' + Suffix, '/F'], Output);
-  if Code <> 0 then raise Exception.Create(UTF8String('РќРµ СѓРґР°Р»РѕСЃСЊ СѓРґР°Р»РёС‚СЊ Р·Р°РґР°РЅРёРµ: ') + Trim(Output));
+  if Code <> 0 then raise Exception.Create(PhotoText('Не удалось удалить задание: ') + Trim(Output));
 end;
 
 procedure RemoveSchedule;
@@ -110,11 +67,11 @@ end;
 function NextRun(const State: TAppState): TDateTime;
 var UTC: TDateTime;
 begin
-  UTC := LocalTimeToUniversal(Now);
+  UTC := PhotoLocalToUTC(Now);
   if State.LastSuccessUTC > 0 then Result := State.LastSuccessUTC + ThreeHours + 1 / SecsPerDay
   else Result := UTC + ThreeHours;
   if Result <= UTC then Result := UTC + 30 / SecsPerDay;
-  Result := UniversalTimeToLocal(Result);
+  Result := PhotoUTCToLocal(Result);
 end;
 
 procedure RearmTimer(const State: TAppState);

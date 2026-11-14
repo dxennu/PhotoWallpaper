@@ -1,10 +1,10 @@
 unit MainForm;
 
-{$mode objfpc}{$H+}{$codepage utf8}
+{$I photocompiler.inc}
 
 interface
 
-uses Classes, SysUtils, Forms, Controls, Graphics, Dialogs, StdCtrls,
+uses PhotoCompat, Classes, SysUtils, Forms, Controls, Graphics, Dialogs, StdCtrls,
   ExtCtrls, ComCtrls, Grids, PhotoCore, PhotoIndexer, PhotoPlatform;
 
 type
@@ -16,7 +16,7 @@ type
     CurrentFolderEdit: TEdit;
     DatesGrid: TStringGrid;
     DatesGroup: TGroupBox;
-    FolderDialog: TSelectDirectoryDialog;
+    {$IFDEF FPC}FolderDialog: TSelectDirectoryDialog;{$ENDIF}
     FolderGroup: TGroupBox;
     FolderList: TListBox;
     HeadingLabel: TLabel;
@@ -61,9 +61,9 @@ var MainWindow: TMainWindow;
 
 implementation
 
-uses Windows, ShellApi, PhotoStorage, PhotoScheduler, PhotoEngine;
+uses Windows, {$IFNDEF FPC}Messages, FileCtrl,{$ENDIF} ShellApi, PhotoStorage, PhotoScheduler, PhotoEngine;
 
-{$R *.lfm}
+{$IFDEF FPC}{$R *.lfm}{$ELSE}{$R *.dfm}{$ENDIF}
 
 procedure TMainWindow.Status(const AText: string);
 begin
@@ -73,8 +73,8 @@ end;
 procedure TMainWindow.FormCreate(Sender: TObject);
 var Settings: TAppSettings;
 begin
-  DatesGrid.Cells[0, 0] := UTF8String('Р”Р°С‚Р°');
-  DatesGrid.Cells[1, 0] := UTF8String('Р¤РѕС‚РѕРіСЂР°С„РёР№');
+  DatesGrid.Cells[0, 0] := PhotoText('Дата');
+  DatesGrid.Cells[1, 0] := PhotoText('Фотографий');
   FIndex := TPhotoIndex.Create;
   ModeCombo.ItemIndex := 0;
   try
@@ -87,13 +87,13 @@ begin
     FreeAndNil(FIndex);
     FIndex := LoadIndex(AppFile(IndexName));
     if FIndex.Count = 0 then
-      Status(UTF8String('Р”РѕР±Р°РІСЊС‚Рµ РїР°РїРєРё СЃ С„РѕС‚РѕРіСЂР°С„РёСЏРјРё Рё РЅР°Р¶РјРёС‚Рµ В«РџСЂРѕРёРЅРґРµРєСЃРёСЂРѕРІР°С‚СЊ С„РѕС‚РѕВ».'))
-    else Status(UTF8String('РРЅРґРµРєСЃ Р·Р°РіСЂСѓР¶РµРЅ. РЎРєР°РЅРёСЂРѕРІР°РЅРёРµ РїР°РїРѕРє РІС‹РїРѕР»РЅСЏРµС‚СЃСЏ С‚РѕР»СЊРєРѕ РїРѕ РєРЅРѕРїРєРµ.'));
+      Status(PhotoText('Добавьте папки с фотографиями и нажмите «Проиндексировать фото».'))
+    else Status(PhotoText('Индекс загружен. Сканирование папок выполняется только по кнопке.'));
   except
     on E: Exception do
     begin
       if FIndex = nil then FIndex := TPhotoIndex.Create;
-      Status(UTF8String('РћС€РёР±РєР° С‡С‚РµРЅРёСЏ РґР°РЅРЅС‹С…: ') + E.Message);
+      Status(PhotoText('Ошибка чтения данных: ') + E.Message);
       LogMessage(StatusMemo.Text);
     end;
   end;
@@ -111,7 +111,7 @@ end;
 procedure TMainWindow.RefreshIndex;
 var D: Integer;
 begin
-  DatesGrid.BeginUpdate;
+  {$IFDEF FPC}DatesGrid.BeginUpdate;{$ELSE}DatesGrid.Perform(WM_SETREDRAW, 0, 0);{$ENDIF}
   try
     DatesGrid.RowCount := CalendarDays + 1;
     for D := 1 to CalendarDays do
@@ -120,10 +120,17 @@ begin
       DatesGrid.Cells[1, D] := IntToStr(FIndex.DayCount(D));
     end;
     DatesGrid.Row := DateCalendarDay(Date);
-  finally DatesGrid.EndUpdate; end;
-  TotalLabel.Caption := Format(UTF8String('Р’ РёРЅРґРµРєСЃРµ: %d С„РѕС‚РѕРіСЂР°С„РёР№'), [FIndex.Count]);
-  if FIndex.IndexedAt = '' then IndexInfoLabel.Caption := UTF8String('РРЅРґРµРєСЃ РµС‰С‘ РЅРµ СЃРѕР·РґР°РЅ')
-  else IndexInfoLabel.Caption := UTF8String('РџРѕСЃР»РµРґРЅСЏСЏ РёРЅРґРµРєСЃР°С†РёСЏ: ') + StringReplace(FIndex.IndexedAt, 'T', ' ', []);
+  finally
+    {$IFDEF FPC}
+    DatesGrid.EndUpdate;
+    {$ELSE}
+    DatesGrid.Perform(WM_SETREDRAW, 1, 0);
+    DatesGrid.Invalidate;
+    {$ENDIF}
+  end;
+  TotalLabel.Caption := Format(PhotoText('В индексе: %d фотографий'), [FIndex.Count]);
+  if FIndex.IndexedAt = '' then IndexInfoLabel.Caption := PhotoText('Индекс ещё не создан')
+  else IndexInfoLabel.Caption := PhotoText('Последняя индексация: ') + StringReplace(FIndex.IndexedAt, 'T', ' ', []);
 end;
 
 procedure TMainWindow.SetBusy(Value: Boolean);
@@ -137,24 +144,36 @@ begin
   AutoCheck.Enabled := not Value;
   CancelIndexButton.Enabled := Value;
   ProgressBar.Visible := Value;
+  {$IFNDEF FPC}
+  if Value then
+    SetWindowLong(ProgressBar.Handle, GWL_STYLE,
+      GetWindowLong(ProgressBar.Handle, GWL_STYLE) or $0008 {PBS_MARQUEE});
+  SendMessage(ProgressBar.Handle, WM_USER + 10 {PBM_SETMARQUEE}, Ord(Value), 35);
+  {$ENDIF}
   ProgressTimer.Enabled := Value;
 end;
 
 procedure TMainWindow.AddFolderButtonClick(Sender: TObject);
 var I: Integer; Path: string;
 begin
+  {$IFDEF FPC}
   if not FolderDialog.Execute then Exit;
-  Path := ExpandFileName(FolderDialog.FileName);
+  Path := FolderDialog.FileName;
+  {$ELSE}
+  Path := '';
+  if not SelectDirectory(PhotoText('Выберите папку с фотографиями'), '', Path) then Exit;
+  {$ENDIF}
+  Path := ExpandFileName(Path);
   for I := 0 to FolderList.Items.Count - 1 do
     if NormalizedPath(FolderList.Items[I]) = NormalizedPath(Path) then Exit;
   FolderList.Items.Add(Path);
-  Status(UTF8String('РЎРїРёСЃРѕРє РїР°РїРѕРє РёР·РјРµРЅС‘РЅ. РРЅРґРµРєСЃ РѕР±РЅРѕРІРёС‚СЃСЏ РїРѕСЃР»Рµ РЅР°Р¶Р°С‚РёСЏ В«РџСЂРѕРёРЅРґРµРєСЃРёСЂРѕРІР°С‚СЊ С„РѕС‚РѕВ».'));
+  Status(PhotoText('Список папок изменён. Индекс обновится после нажатия «Проиндексировать фото».'));
 end;
 
 procedure TMainWindow.RemoveFolderButtonClick(Sender: TObject);
 begin
   if FolderList.ItemIndex >= 0 then FolderList.Items.Delete(FolderList.ItemIndex);
-  Status(UTF8String('РЎРїРёСЃРѕРє РїР°РїРѕРє РёР·РјРµРЅС‘РЅ. РРЅРґРµРєСЃ РѕР±РЅРѕРІРёС‚СЃСЏ РїРѕСЃР»Рµ РЅР°Р¶Р°С‚РёСЏ В«РџСЂРѕРёРЅРґРµРєСЃРёСЂРѕРІР°С‚СЊ С„РѕС‚РѕВ».'));
+  Status(PhotoText('Список папок изменён. Индекс обновится после нажатия «Проиндексировать фото».'));
 end;
 
 procedure TMainWindow.StoreConfiguration;
@@ -162,7 +181,7 @@ var Settings, PreviousSettings: TAppSettings; State: TAppState; Lock: TAppMutex;
 begin
   Lock := TAppMutex.Create('update');
   try
-    if not Lock.Acquired then raise Exception.Create(UTF8String('РЎРµР№С‡Р°СЃ РІС‹РїРѕР»РЅСЏРµС‚СЃСЏ СЃРјРµРЅР° РѕР±РѕРµРІ. РџРѕРІС‚РѕСЂРёС‚Рµ СЃРѕС…СЂР°РЅРµРЅРёРµ.'));
+    if not Lock.Acquired then raise Exception.Create(PhotoText('Сейчас выполняется смена обоев. Повторите сохранение.'));
     Settings := TAppSettings.Create;
     PreviousSettings := nil;
     try
@@ -179,7 +198,7 @@ begin
         on E: Exception do
         begin
           try ApplySchedule(PreviousSettings, State);
-          except on RollbackError: Exception do LogMessage(UTF8String('РћС‚РєР°С‚ РџР»Р°РЅРёСЂРѕРІС‰РёРєР°: ') + RollbackError.Message); end;
+          except on RollbackError: Exception do LogMessage(PhotoText('Откат Планировщика: ') + RollbackError.Message); end;
           raise;
         end;
       end;
@@ -196,14 +215,14 @@ begin
   try
     try
       StoreConfiguration;
-      if AutoCheck.Checked then Status(UTF8String('РќР°СЃС‚СЂРѕР№РєРё СЃРѕС…СЂР°РЅРµРЅС‹. Р—Р°РґР°РЅРёСЏ Windows: ') + ScheduleTaskPrefix + '-Session / -Check')
-      else Status(UTF8String('РќР°СЃС‚СЂРѕР№РєРё СЃРѕС…СЂР°РЅРµРЅС‹. РђРІС‚РѕРјР°С‚РёС‡РµСЃРєР°СЏ СЃРјРµРЅР° РѕС‚РєР»СЋС‡РµРЅР°.'));
+      if AutoCheck.Checked then Status(PhotoText('Настройки сохранены. Задания Windows: ') + ScheduleTaskPrefix + '-Session / -Check')
+      else Status(PhotoText('Настройки сохранены. Автоматическая смена отключена.'));
     except
       on E: Exception do
       begin
-        Status(UTF8String('РќРµ СѓРґР°Р»РѕСЃСЊ СЃРѕС…СЂР°РЅРёС‚СЊ РЅР°СЃС‚СЂРѕР№РєРё: ') + E.Message);
+        Status(PhotoText('Не удалось сохранить настройки: ') + E.Message);
         LogMessage(StatusMemo.Text);
-        MessageDlg(UTF8String('РќР°СЃС‚СЂРѕР№РєРё'), StatusMemo.Text, mtError, [mbOK], 0);
+        MessageDlg(StatusMemo.Text, mtError, [mbOK], 0);
       end;
     end;
   finally Screen.Cursor := crDefault; end;
@@ -213,7 +232,7 @@ procedure TMainWindow.IndexButtonClick(Sender: TObject);
 begin
   if FolderList.Items.Count = 0 then
   begin
-    MessageDlg(UTF8String('РРЅРґРµРєСЃР°С†РёСЏ'), UTF8String('Р”РѕР±Р°РІСЊС‚Рµ С…РѕС‚СЏ Р±С‹ РѕРґРЅСѓ РїР°РїРєСѓ СЃ С„РѕС‚РѕРіСЂР°С„РёСЏРјРё.'), mtInformation, [mbOK], 0);
+    MessageDlg(PhotoText('Добавьте хотя бы одну папку с фотографиями.'), mtInformation, [mbOK], 0);
     Exit;
   end;
   try
@@ -222,19 +241,19 @@ begin
     if not FIndexLock.Acquired then
     begin
       FreeAndNil(FIndexLock);
-      raise Exception.Create(UTF8String('РРЅРґРµРєСЃР°С†РёСЏ СѓР¶Рµ Р·Р°РїСѓС‰РµРЅР° РІ РґСЂСѓРіРѕР№ РєРѕРїРёРё РїСЂРёР»РѕР¶РµРЅРёСЏ.'));
+      raise Exception.Create(PhotoText('Индексация уже запущена в другой копии приложения.'));
     end;
     FWorker := TIndexThread.Create(FolderList.Items, AppFile(IndexName));
     SetBusy(True);
-    Status(UTF8String('РРґС‘С‚ РёРЅРґРµРєСЃР°С†РёСЏ. РЎС‚Р°СЂС‹Р№ РёРЅРґРµРєСЃ РѕСЃС‚Р°С‘С‚СЃСЏ РґРѕСЃС‚СѓРїРµРЅ РґРѕ Р·Р°РІРµСЂС€РµРЅРёСЏ.'));
-    FWorker.Start;
+    Status(PhotoText('Идёт индексация. Старый индекс остаётся доступен до завершения.'));
+    FWorker.StartScanning;
   except
     on E: Exception do
     begin
       FreeAndNil(FWorker);
       FreeAndNil(FIndexLock);
       SetBusy(False);
-      Status(UTF8String('РќРµ СѓРґР°Р»РѕСЃСЊ РЅР°С‡Р°С‚СЊ РёРЅРґРµРєСЃР°С†РёСЋ: ') + E.Message);
+      Status(PhotoText('Не удалось начать индексацию: ') + E.Message);
       LogMessage(StatusMemo.Text);
     end;
   end;
@@ -246,7 +265,7 @@ begin
   begin
     FWorker.Cancel;
     CancelIndexButton.Enabled := False;
-    Status(UTF8String('РћСЃС‚Р°РЅР°РІР»РёРІР°СЋ РёРЅРґРµРєСЃР°С†РёСЋ. РџСЂРµРґС‹РґСѓС‰РёР№ РёРЅРґРµРєСЃ Р±СѓРґРµС‚ СЃРѕС…СЂР°РЅС‘РЅ.'));
+    Status(PhotoText('Останавливаю индексацию. Предыдущий индекс будет сохранён.'));
   end;
 end;
 
@@ -256,22 +275,22 @@ begin
   if FWorker = nil then Exit;
   P := FWorker.Progress;
   CurrentFolderEdit.Text := P.CurrentFolder;
-  ProgressLabel.Caption := Format(UTF8String('РћР±СЂР°Р±РѕС‚Р°РЅРѕ JPEG: %d   Р’ РёРЅРґРµРєСЃ: %d   Р‘РµР· РґР°С‚С‹: %d   РћС€РёР±РѕРє: %d'),
+  ProgressLabel.Caption := Format(PhotoText('Обработано JPEG: %d   В индекс: %d   Без даты: %d   Ошибок: %d'),
     [P.Processed, P.Indexed, P.WithoutDate, P.Errors]);
   if not P.Done then Exit;
   FWorker.WaitFor;
   if P.Cancelled then
   begin
-    Status(UTF8String('РРЅРґРµРєСЃР°С†РёСЏ РѕСЃС‚Р°РЅРѕРІР»РµРЅР°. РџСЂРµРґС‹РґСѓС‰РёР№ РёРЅРґРµРєСЃ СЃРѕС…СЂР°РЅС‘РЅ.') + LineEnding + P.ErrorMessage);
+    Status(PhotoText('Индексация остановлена. Предыдущий индекс сохранён.') + sLineBreak + P.ErrorMessage);
   end
   else
   begin
     FreeAndNil(FIndex);
     FIndex := FWorker.TakeIndex;
     RefreshIndex;
-    Status(Format(UTF8String('Р“РѕС‚РѕРІРѕ. РћР±СЂР°Р±РѕС‚Р°РЅРѕ: %d. Р”РѕР±Р°РІР»РµРЅРѕ: %d. Р‘РµР· РґР°С‚С‹: %d. РћС€РёР±РѕРє: %d.'),
+    Status(Format(PhotoText('Готово. Обработано: %d. Добавлено: %d. Без даты: %d. Ошибок: %d.'),
       [P.Processed, P.Indexed, P.WithoutDate, P.Errors]));
-    if P.Errors > 0 then Status(StatusMemo.Text + LineEnding + UTF8String('РџРѕСЃР»РµРґРЅСЏСЏ РѕС€РёР±РєР°: ') + P.ErrorMessage);
+    if P.Errors > 0 then Status(StatusMemo.Text + sLineBreak + PhotoText('Последняя ошибка: ') + P.ErrorMessage);
   end;
   LogMessage(StatusMemo.Text);
   FreeAndNil(FWorker);
@@ -292,7 +311,7 @@ begin
     except
       on E: Exception do
       begin
-        Status(UTF8String('РќРµ СѓРґР°Р»РѕСЃСЊ СЃРјРµРЅРёС‚СЊ РѕР±РѕРё: ') + E.Message);
+        Status(PhotoText('Не удалось сменить обои: ') + E.Message);
         LogMessage(StatusMemo.Text);
       end;
     end;
@@ -304,7 +323,7 @@ end;
 
 procedure TMainWindow.LogButtonClick(Sender: TObject);
 begin
-  ShellExecuteW(Handle, 'open', PWideChar(UTF8Decode(AppDirectory)), nil, nil, SW_SHOWNORMAL);
+  ShellExecuteW(Handle, 'open', PWideChar(PhotoWide(AppDirectory)), nil, nil, SW_SHOWNORMAL);
 end;
 
 procedure TMainWindow.FormCloseQuery(Sender: TObject; var CanClose: Boolean);

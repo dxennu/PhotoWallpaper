@@ -1,15 +1,18 @@
 unit PhotoStorage;
 
-{$mode objfpc}{$H+}{$codepage utf8}
+{$I photocompiler.inc}
 
 interface
 
-uses Classes, SysUtils, fpjson, jsonparser, PhotoCore;
+uses PhotoCompat, Classes, SysUtils, PhotoJSON, PhotoCore;
 
 const
   SettingsName = 'settings.json';
   IndexName = 'photo-index.json';
   StateName = 'state.json';
+
+type
+  TIndexSaveProgress = procedure(Saved, Total: Integer; var Cancel: Boolean) of object;
 
 function AppDirectory: string;
 function AppFile(const Name: string): string;
@@ -21,7 +24,8 @@ procedure SaveSettings(Settings: TAppSettings);
 function LoadState: TAppState;
 procedure SaveState(const State: TAppState);
 function LoadIndex(const FileName: string): TPhotoIndex;
-procedure SaveIndex(const FileName: string; Index: TPhotoIndex);
+procedure SaveIndex(const FileName: string; Index: TPhotoIndex;
+  OnProgress: TIndexSaveProgress = nil);
 
 implementation
 
@@ -40,8 +44,8 @@ end;
 procedure ReplaceFileAtomically(const TemporaryFile, FileName: string);
 begin
   {$IFDEF WINDOWS}
-  if not MoveFileExW(PWideChar(UTF8Decode(TemporaryFile)),
-    PWideChar(UTF8Decode(FileName)), MOVEFILE_REPLACE_EXISTING or $00000008 {WRITE_THROUGH}) then
+  if not MoveFileExW(PWideChar(PhotoWide(TemporaryFile)),
+    PWideChar(PhotoWide(FileName)), MOVEFILE_REPLACE_EXISTING or $00000008 {WRITE_THROUGH}) then
     RaiseLastOSError;
   {$ELSE}
   if fpRename(PChar(TemporaryFile), PChar(FileName)) <> 0 then RaiseLastOSError;
@@ -73,7 +77,7 @@ var Stream: TFileStream;
 begin
   Stream := TFileStream.Create(FileName, fmOpenRead or fmShareDenyNone);
   try
-    if Stream.Size > High(Integer) then raise EReadError.Create(UTF8String('Р¤Р°Р№Р» СЃР»РёС€РєРѕРј Р±РѕР»СЊС€РѕР№'));
+    if Stream.Size > High(Integer) then raise EReadError.Create(PhotoText('Файл слишком большой'));
     SetLength(Result, Stream.Size);
     if Length(Result) > 0 then Stream.ReadBuffer(Result[1], Length(Result));
   finally
@@ -88,13 +92,15 @@ begin
   if Data.JSONType <> jtObject then
   begin
     Data.Free;
-    raise EReadError.Create(UTF8String('РћР¶РёРґР°Р»СЃСЏ РѕР±СЉРµРєС‚ JSON: ') + FileName);
+    raise EReadError.Create(PhotoText('Ожидался объект JSON: ') + FileName);
   end;
   Result := TJSONObject(Data);
-  if Result.Get('version', 0) <> 1 then
-  begin
+  try
+    if Result.Get('version', 0) <> 1 then
+      raise EReadError.Create(PhotoText('Неизвестная версия файла: ') + FileName);
+  except
     Result.Free;
-    raise EReadError.Create(UTF8String('РќРµРёР·РІРµСЃС‚РЅР°СЏ РІРµСЂСЃРёСЏ С„Р°Р№Р»Р°: ') + FileName);
+    raise;
   end;
 end;
 
@@ -108,7 +114,7 @@ begin
     try
       Mode := Obj.Get('mode', 'daily');
       if Mode = 'three-hours' then Result.Mode := cmThreeHours
-      else if Mode <> 'daily' then raise EReadError.Create(UTF8String('РќРµРёР·РІРµСЃС‚РЅС‹Р№ СЂРµР¶РёРј СЃРјРµРЅС‹ РѕР±РѕРµРІ'));
+      else if Mode <> 'daily' then raise EReadError.Create(PhotoText('Неизвестный режим смены обоев'));
       Result.AutoEnabled := Obj.Get('auto_enabled', False);
       Arr := Obj.Arrays['folders'];
       for I := 0 to Arr.Count - 1 do Result.Folders.Add(Arr.Strings[I]);
@@ -142,7 +148,7 @@ end;
 function LoadState: TAppState;
 var Obj: TJSONObject;
 begin
-  Result := Default(TAppState);
+  Result := EmptyState;
   if not FileExists(AppFile(StateName)) then Exit;
   Obj := ReadObject(AppFile(StateName));
   try
@@ -152,7 +158,7 @@ begin
     Result.LastSource := Obj.Get('last_source', '');
     Result.WallpaperSlot := Obj.Get('wallpaper_slot', 0);
     if (Result.WallpaperSlot < 0) or (Result.WallpaperSlot > 1) then
-      raise EReadError.Create(UTF8String('РќРµРІРµСЂРЅРѕРµ СЃРѕСЃС‚РѕСЏРЅРёРµ СЂР°Р±РѕС‡РµРіРѕ РёР·РѕР±СЂР°Р¶РµРЅРёСЏ'));
+      raise EReadError.Create(PhotoText('Неверное состояние рабочего изображения'));
   finally
     Obj.Free;
   end;
@@ -175,42 +181,94 @@ begin
   end;
 end;
 
-procedure SaveIndex(const FileName: string; Index: TPhotoIndex);
-var Root, Group, Item: TJSONObject; Days, Photos: TJSONArray;
-  D, I: Integer; Entries: TIntegerArray; P: TPhoto;
-begin
-  Root := TJSONObject.Create;
-  try
-    Root.Add('version', 1);
-    Root.Add('indexed_at', Index.IndexedAt);
-    Root.Add('total', Index.Count);
-    Root.Add('found', Index.FoundCount);
-    Root.Add('without_date', Index.NoDateCount);
-    Root.Add('errors', Index.ErrorCount);
-    Days := TJSONArray.Create;
-    Root.Add('days', Days);
-    for D := 1 to CalendarDays do
+procedure SaveIndex(const FileName: string; Index: TPhotoIndex;
+  OnProgress: TIndexSaveProgress);
+var
+  Stream: TFileStream;
+  Buffer: array[0..65535] of AnsiChar;
+  Used, Saved, D, I: Integer;
+  Entries: TIntegerArray;
+  P: TPhoto;
+  Temp: string;
+
+  procedure NotifyProgress;
+  var Cancel: Boolean;
+  begin
+    if not Assigned(OnProgress) then Exit;
+    Cancel := False;
+    OnProgress(Saved, Index.Count, Cancel);
+    if Cancel then raise EAbort.Create(PhotoText('Сохранение индекса отменено'));
+  end;
+
+  procedure Flush;
+  begin
+    if Used = 0 then Exit;
+    Stream.WriteBuffer(Buffer[0], Used);
+    Used := 0;
+  end;
+
+  procedure WriteText(const Text: string);
+  var Offset, N: Integer;
+  begin
+    Offset := 1;
+    while Offset <= Length(Text) do
     begin
-      Group := TJSONObject.Create;
-      Days.Add(Group);
-      Group.Add('day_month', FormatDateTime('dd.mm', CalendarDate(D)));
-      Group.Add('count', Index.DayCount(D));
-      Photos := TJSONArray.Create;
-      Group.Add('photos', Photos);
-      Entries := Index.DayItems(D);
-      for I := 0 to High(Entries) do
-      begin
-        P := Index.PhotoAt(Entries[I]);
-        Item := TJSONObject.Create;
-        Photos.Add(Item);
-        Item.Add('path', P.FileName);
-        Item.Add('taken_at', CaptureDateText(P.TakenAt));
-        Item.Add('orientation', P.Orientation);
-      end;
+      N := Length(Text) - Offset + 1;
+      if N > SizeOf(Buffer) - Used then N := SizeOf(Buffer) - Used;
+      Move(Text[Offset], Buffer[Used], N);
+      Inc(Used, N);
+      Inc(Offset, N);
+      if Used = SizeOf(Buffer) then Flush;
     end;
-    AtomicWriteText(FileName, Root.FormatJSON);
+  end;
+
+begin
+  { Stream directly through a fixed buffer. Delphi 7's TStringStream would
+    repeatedly resize one large string, and a JSON tree duplicates every photo. }
+  Used := 0;
+  Saved := 0;
+  NotifyProgress;
+  Temp := FileName + '.tmp';
+  try
+    Stream := TFileStream.Create(Temp, fmCreate);
+    try
+      WriteText('{"version":1,"indexed_at":' + JSONStringLiteral(Index.IndexedAt) +
+        ',"total":' + IntToStr(Index.Count) +
+        ',"found":' + IntToStr(Index.FoundCount) +
+        ',"without_date":' + IntToStr(Index.NoDateCount) +
+        ',"errors":' + IntToStr(Index.ErrorCount) + ',"days":[' + #13#10);
+      for D := 1 to CalendarDays do
+      begin
+        if D > 1 then WriteText(',' + #13#10);
+        WriteText('{"day_month":' + JSONStringLiteral(FormatDateTime('dd.mm', CalendarDate(D))) +
+          ',"count":' + IntToStr(Index.DayCount(D)) + ',"photos":[');
+        Entries := Index.DayItems(D);
+        for I := 0 to High(Entries) do
+        begin
+          if I > 0 then WriteText(',' + #13#10);
+          P := Index.PhotoAt(Entries[I]);
+          WriteText('{"path":' + JSONStringLiteral(P.FileName) +
+            ',"taken_at":' + JSONStringLiteral(CaptureDateText(P.TakenAt)) +
+            ',"orientation":' + IntToStr(P.Orientation) + '}');
+          Inc(Saved);
+          if Saved mod 128 = 0 then NotifyProgress;
+        end;
+        WriteText(']}');
+      end;
+      WriteText(#13#10 + ']}' + #13#10);
+      NotifyProgress;
+      Flush;
+      {$IFDEF WINDOWS}
+      if not FlushFileBuffers(Stream.Handle) then RaiseLastOSError;
+      {$ENDIF}
+    finally
+      Stream.Free;
+    end;
+    { Check again after disk flush, before publishing the completed file. }
+    NotifyProgress;
+    ReplaceFileAtomically(Temp, FileName);
   finally
-    Root.Free;
+    if FileExists(Temp) then SysUtils.DeleteFile(Temp);
   end;
 end;
 
@@ -231,29 +289,29 @@ begin
       Result.NoDateCount := Root.Get('without_date', 0);
       Result.ErrorCount := Root.Get('errors', 0);
       Days := Root.Arrays['days'];
-      if Days.Count <> CalendarDays then raise EReadError.Create(UTF8String('Р’ РёРЅРґРµРєСЃРµ РґРѕР»Р¶РЅРѕ Р±С‹С‚СЊ 366 РґР°С‚'));
+      if Days.Count <> CalendarDays then raise EReadError.Create(PhotoText('В индексе должно быть 366 дат'));
       for D := 0 to Days.Count - 1 do
       begin
         Group := Days.Objects[D];
         if Group.Get('day_month', '') <> FormatDateTime('dd.mm', CalendarDate(D + 1)) then
-          raise EReadError.Create(UTF8String('РќРµРІРµСЂРЅС‹Р№ РїРѕСЂСЏРґРѕРє РґР°С‚ РІ РёРЅРґРµРєСЃРµ'));
+          raise EReadError.Create(PhotoText('Неверный порядок дат в индексе'));
         Photos := Group.Arrays['photos'];
-        if Group.Get('count', -1) <> Photos.Count then raise EReadError.Create(UTF8String('РќРµРІРµСЂРЅС‹Р№ СЃС‡С‘С‚С‡РёРє С„РѕС‚Рѕ'));
+        if Group.Get('count', -1) <> Photos.Count then raise EReadError.Create(PhotoText('Неверный счётчик фото'));
         for I := 0 to Photos.Count - 1 do
         begin
           Item := Photos.Objects[I];
           P.FileName := Item.Get('path', '');
           if (P.FileName = '') or not ParseCaptureDate(Item.Get('taken_at', ''), P.TakenAt) then
-            raise EReadError.Create(UTF8String('РќРµРІРµСЂРЅР°СЏ РґР°С‚Р° РёР»Рё РїСѓС‚СЊ РІ РёРЅРґРµРєСЃРµ'));
-          if DateCalendarDay(P.TakenAt) <> D + 1 then raise EReadError.Create(UTF8String('Р¤РѕС‚Рѕ Р·Р°РїРёСЃР°РЅРѕ РІ РЅРµРІРµСЂРЅСѓСЋ РґР°С‚Сѓ'));
+            raise EReadError.Create(PhotoText('Неверная дата или путь в индексе'));
+          if DateCalendarDay(P.TakenAt) <> D + 1 then raise EReadError.Create(PhotoText('Фото записано в неверную дату'));
           P.Orientation := Item.Get('orientation', 1);
           Key := NormalizedPath(P.FileName);
-          if Seen.IndexOf(Key) >= 0 then raise EReadError.Create(UTF8String('РџРѕРІС‚РѕСЂРЅС‹Р№ РїСѓС‚СЊ РІ РёРЅРґРµРєСЃРµ'));
+          if Seen.IndexOf(Key) >= 0 then raise EReadError.Create(PhotoText('Повторный путь в индексе'));
           Seen.Add(Key);
           Result.Add(P);
         end;
       end;
-      if Root.Get('total', -1) <> Result.Count then raise EReadError.Create(UTF8String('РќРµРІРµСЂРЅРѕРµ РѕР±С‰РµРµ С‡РёСЃР»Рѕ С„РѕС‚Рѕ'));
+      if Root.Get('total', -1) <> Result.Count then raise EReadError.Create(PhotoText('Неверное общее число фото'));
     finally
       Seen.Free;
       Root.Free;

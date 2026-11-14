@@ -1,10 +1,10 @@
 unit PhotoScheduleXML;
 
-{$mode objfpc}{$H+}{$codepage utf8}
+{$I photocompiler.inc}
 
 interface
 
-uses SysUtils, PhotoCore;
+uses PhotoCompat, SysUtils, PhotoCore;
 
 function SessionTaskXML(const Exe, WorkDir, SID: string): string;
 function CheckTaskXML(const Exe, WorkDir, SID: string; Mode: TChangeMode;
@@ -23,7 +23,7 @@ end;
 
 function TaskXML(const Exe, WorkDir, SID, Triggers, Reason: string): string;
 begin
-  Result := '<?xml version="1.0" encoding="UTF-16"?>' + LineEnding +
+  Result := '<?xml version="1.0" encoding="UTF-16"?>' + sLineBreak +
     '<Task version="1.3" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">' +
     '<RegistrationInfo><Description>PhotoWallpaper: personal photo wallpaper</Description></RegistrationInfo>' +
     '<Triggers>' + Triggers + '</Triggers>' +

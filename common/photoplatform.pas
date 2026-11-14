@@ -1,10 +1,10 @@
 unit PhotoPlatform;
 
-{$mode objfpc}{$H+}{$codepage utf8}
+{$I photocompiler.inc}
 
 interface
 
-uses Classes, SysUtils, Windows;
+uses PhotoCompat, Classes, SysUtils, Windows;
 
 type
   TAppMutex = class
@@ -43,27 +43,27 @@ begin
     try
       if not GetTokenInformation(Token, TokenUser, Buffer, Needed, Needed) then RaiseLastOSError;
       if not ConvertSidToStringSidW(TTokenUserData(Buffer^).Sid, Text) then RaiseLastOSError;
-      try Result := UTF8Encode(UnicodeString(Text)); finally LocalFree(HLOCAL(Text)); end;
+      try Result := PhotoText(WideString(Text)); finally LocalFree(HLOCAL(Text)); end;
     finally FreeMem(Buffer); end;
   finally CloseHandle(Token); end;
 end;
 
-{$PUSH}{$Q-}{$R-}
+
 function InstallationID: string;
 var S: string; H: LongWord; I: Integer;
 begin
   S := NormalizedPath(ParamStr(0)) + '|' + UserSID;
   H := 2166136261;
-  for I := 1 to Length(S) do H := (H xor Ord(S[I])) * 16777619;
+  for I := 1 to Length(S) do H := LongWord((Int64(H xor Ord(S[I])) * 16777619) and $FFFFFFFF);
   Result := IntToHex(H, 8);
 end;
-{$POP}
+
 
 constructor TAppMutex.Create(const Purpose: string; WaitMS: DWORD);
-var Name: UnicodeString; Code: DWORD;
+var Name: WideString; Code: DWORD;
 begin
   inherited Create;
-  Name := UTF8Decode('Local\PhotoWallpaper-' + InstallationID + '-' + Purpose);
+  Name := PhotoWide('Local\' + PhotoAppPrefix + InstallationID + '-' + Purpose);
   FHandle := CreateMutexW(nil, False, PWideChar(Name));
   if FHandle = 0 then RaiseLastOSError;
   Code := WaitForSingleObject(FHandle, WaitMS);
@@ -83,7 +83,7 @@ var Buffer: array[0..32767] of WideChar; N: UINT;
 begin
   N := GetSystemDirectoryW(@Buffer[0], Length(Buffer));
   if (N = 0) or (N >= Length(Buffer)) then RaiseLastOSError;
-  Result := IncludeTrailingPathDelimiter(UTF8Encode(UnicodeString(PWideChar(@Buffer[0])))) + Name;
+  Result := IncludeTrailingPathDelimiter(PhotoText(WideString(PWideChar(@Buffer[0])))) + Name;
 end;
 
 procedure LogMessage(const Text: string);
@@ -94,7 +94,7 @@ begin
     Lock := TAppMutex.Create('log', 1000);
     try
       if not Lock.Acquired then Exit;
-      FileName := AppFile('PhotoWallpaper.log');
+      FileName := AppFile(PhotoLogName);
       if FileExists(FileName) then
       begin
         Stream := TFileStream.Create(FileName, fmOpenRead or fmShareDenyNone);
@@ -110,7 +110,8 @@ begin
       else Stream := TFileStream.Create(FileName, fmCreate);
       try
         Stream.Seek(0, soEnd);
-        Line := FormatDateTime('yyyy-mm-dd hh:nn:ss', Now) + '  ' + Text + LineEnding;
+        Line := FormatDateTime('yyyy-mm-dd hh:nn:ss', Now) + '  ' + Text + sLineBreak;
+        Line := PhotoUTF8(Line);
         Stream.WriteBuffer(Line[1], Length(Line));
       finally Stream.Free; end;
     finally Lock.Free; end;
@@ -124,7 +125,7 @@ type TSetDPIAware = function: BOOL; stdcall;
 var Module: HMODULE; Proc: TSetDPIAware;
 begin
   Module := GetModuleHandle('user32.dll');
-  Pointer(Proc) := GetProcAddress(Module, 'SetProcessDPIAware');
+  Proc := TSetDPIAware(GetProcAddress(Module, 'SetProcessDPIAware'));
   if Assigned(Proc) then Proc();
 end;
 

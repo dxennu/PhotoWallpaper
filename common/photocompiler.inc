@@ -1,0 +1,10 @@
+{$IFDEF FPC}
+  {$MODE DELPHI}
+  {$H+}
+  {$CODEPAGE CP1251}
+{$ENDIF}
+{$IFDEF WIN32}
+  {$DEFINE WINDOWS}
+{$ENDIF}
+{$B-}
+{$A8}

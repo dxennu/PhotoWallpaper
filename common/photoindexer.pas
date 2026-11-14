@@ -1,10 +1,10 @@
 unit PhotoIndexer;
 
-{$mode objfpc}{$H+}{$codepage utf8}
+{$I photocompiler.inc}
 
 interface
 
-uses Classes, SysUtils, SyncObjs, PhotoCore;
+uses PhotoCompat, Classes, SysUtils, SyncObjs, PhotoCore;
 
 type
   TIndexProgress = record
@@ -24,11 +24,13 @@ type
     function IsCancelled: Boolean;
     procedure Scan;
     procedure AddError(const Text: string);
+    procedure SaveProgress(Saved, Total: Integer; var Cancel: Boolean);
   protected
     procedure Execute; override;
   public
     constructor Create(Folders: TStrings; const OutputFile: string);
     destructor Destroy; override;
+    procedure StartScanning;
     procedure Cancel;
     function Progress: TIndexProgress;
     function TakeIndex: TPhotoIndex;
@@ -37,6 +39,10 @@ type
 implementation
 
 uses PhotoExif, PhotoStorage{$IFDEF WINDOWS}, Windows{$ENDIF};
+
+const
+  { FILE_ATTRIBUTE_REPARSE_POINT is absent from the Delphi 7 Windows unit. }
+  PhotoFileAttributeReparsePoint = $00000400;
 
 constructor TIndexThread.Create(Folders: TStrings; const OutputFile: string);
 begin
@@ -52,10 +58,15 @@ begin
   FOutputFile := OutputFile;
 end;
 
+procedure TIndexThread.StartScanning;
+begin
+  {$IFDEF FPC}Start;{$ELSE}Resume;{$ENDIF}
+end;
+
 destructor TIndexThread.Destroy;
 begin
   Terminate;
-  if Suspended then Start;
+  if Suspended then StartScanning;
   WaitFor;
   FIndex.Free;
   FVisited.Free;
@@ -112,7 +123,7 @@ begin
     begin
       Folder := ExpandFileName(FFolders[I]);
       if not DirectoryExists(Folder) then
-        raise EInOutError.Create(UTF8String('РџР°РїРєР° РЅРµРґРѕСЃС‚СѓРїРЅР°: ') + Folder);
+        raise EInOutError.Create(PhotoText('Папка недоступна: ') + Folder);
       Stack.Add(Folder);
     end;
     while (Stack.Count > 0) and not IsCancelled do
@@ -129,7 +140,7 @@ begin
       begin
         {$IFDEF WINDOWS}
         if (Code <> ERROR_FILE_NOT_FOUND) and (Code <> ERROR_NO_MORE_FILES) then
-          raise EInOutError.CreateFmt(UTF8String('РќРµ СѓРґР°Р»РѕСЃСЊ РїСЂРѕС‡РёС‚Р°С‚СЊ РїР°РїРєСѓ %s (РєРѕРґ %d)'), [Folder, Code]);
+          raise EInOutError.CreateFmt(PhotoText('Не удалось прочитать папку %s (код %d)'), [Folder, Code]);
         {$ENDIF}
         Continue;
       end;
@@ -141,7 +152,7 @@ begin
             Path := IncludeTrailingPathDelimiter(Folder) + SR.Name;
             {$IFDEF WINDOWS}
             SkipLink := ((SR.Attr and faDirectory) <> 0) and
-              ((SR.Attr and FILE_ATTRIBUTE_REPARSE_POINT) <> 0);
+              ((SR.Attr and PhotoFileAttributeReparsePoint) <> 0);
             {$ELSE}
             SkipLink := (SR.Attr and faSymLink) <> 0;
             {$ENDIF}
@@ -178,7 +189,7 @@ begin
         until Code <> 0;
         {$IFDEF WINDOWS}
         if Code <> ERROR_NO_MORE_FILES then
-          raise EInOutError.CreateFmt(UTF8String('Р§С‚РµРЅРёРµ РїР°РїРєРё РїСЂРµСЂРІР°РЅРѕ: %s (РєРѕРґ %d)'), [Folder, Code]);
+          raise EInOutError.CreateFmt(PhotoText('Чтение папки прервано: %s (код %d)'), [Folder, Code]);
         {$ENDIF}
       finally
         SysUtils.FindClose(SR);
@@ -187,6 +198,17 @@ begin
   finally
     Stack.Free;
   end;
+end;
+
+procedure TIndexThread.SaveProgress(Saved, Total: Integer; var Cancel: Boolean);
+begin
+  FLock.Acquire;
+  try
+    FProgress.CurrentFolder := Format(PhotoText('Сохранение индекса: %d из %d'), [Saved, Total]);
+    if Saved = Total then
+      FProgress.CurrentFolder := FProgress.CurrentFolder + PhotoText('. Завершение записи на диск...');
+    Cancel := FCancelRequested or Terminated;
+  finally FLock.Release; end;
 end;
 
 procedure TIndexThread.Execute;
@@ -202,9 +224,9 @@ begin
       FIndex.NoDateCount := FProgress.WithoutDate;
       FIndex.ErrorCount := FProgress.Errors;
       FLock.Acquire;
-      try FProgress.CurrentFolder := UTF8String('РЎРѕС…СЂР°РЅРµРЅРёРµ РёРЅРґРµРєСЃР°вЂ¦'); finally FLock.Release; end;
-      { Build the JSON separately. Publish only if cancellation was not requested. }
-      SaveIndex(FOutputFile + '.building', FIndex);
+      try FProgress.CurrentFolder := PhotoText('Сохранение индекса…'); finally FLock.Release; end;
+      { Save incrementally and check cancellation before publishing the new index. }
+      SaveIndex(FOutputFile + '.building', FIndex, SaveProgress);
       if not IsCancelled then
       begin
         ReplaceFileAtomically(FOutputFile + '.building', FOutputFile);

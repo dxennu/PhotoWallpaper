@@ -1,14 +1,17 @@
-program PhotoWallpaper;
+unit PhotoStartup;
 
-{$mode objfpc}{$H+}{$codepage utf8}
-{$IFNDEF WINDOWS}{$FATAL PhotoWallpaper targets Windows 10. Use Windows Lazarus to build the GUI.}{$ENDIF}
+{$I photocompiler.inc}
 
-uses
-  Interfaces, Forms, SysUtils, Windows,
-  MainForm, PhotoCore, PhotoPlatform, PhotoEngine;
+interface
 
-{$R *.res}
+procedure RunPhotoApplication;
 
+implementation
+
+uses Forms, SysUtils, Windows, MainForm, PhotoCompat, PhotoCore,
+  PhotoPlatform, PhotoEngine;
+
+procedure RunPhotoApplication;
 var
   UI: TAppMutex;
   Reason: TRunReason;
@@ -26,7 +29,7 @@ begin
     else if ParamStr(I) = '--reason=session' then Reason := rrSession
     else if ParamStr(I) <> '--reason=check' then
     begin
-      LogMessage(UTF8String('РќРµРёР·РІРµСЃС‚РЅС‹Р№ Р°СЂРіСѓРјРµРЅС‚: ') + ParamStr(I));
+      LogMessage(PhotoText('Неизвестный аргумент: ') + ParamStr(I));
       Halt(2);
     end;
   end;
@@ -37,7 +40,7 @@ begin
     except
       on E: Exception do
       begin
-        LogMessage(UTF8String('РђРІС‚РѕРјР°С‚РёС‡РµСЃРєР°СЏ СЃРјРµРЅР°: ') + E.ClassName + ': ' + E.Message);
+        LogMessage(PhotoText('Автоматическая смена: ') + E.ClassName + ': ' + E.Message);
         Halt(1);
       end;
     end;
@@ -48,12 +51,12 @@ begin
     UI := TAppMutex.Create('ui');
     if not UI.Acquired then
     begin
-      MessageBoxW(0, PWideChar(UnicodeString(UTF8String('РћРєРЅРѕ PhotoWallpaper СѓР¶Рµ РѕС‚РєСЂС‹С‚Рѕ.'))),
+      MessageBoxW(0, PWideChar(PhotoWide(PhotoText('Окно PhotoWallpaper уже открыто.'))),
         'PhotoWallpaper', MB_OK or MB_ICONINFORMATION);
     end
     else
     begin
-      Application.Scaled := True;
+      {$IFDEF FPC}Application.Scaled := True;{$ENDIF}
       Application.Initialize;
       Application.Title := 'PhotoWallpaper';
       Application.CreateForm(TMainWindow, MainWindow);
@@ -63,8 +66,10 @@ begin
     on E: Exception do
     begin
       LogMessage(E.ClassName + ': ' + E.Message);
-      MessageBoxW(0, PWideChar(UTF8Decode(E.Message)), 'PhotoWallpaper', MB_OK or MB_ICONERROR);
+      MessageBoxW(0, PWideChar(PhotoWide(E.Message)), 'PhotoWallpaper', MB_OK or MB_ICONERROR);
     end;
   end;
   UI.Free;
+end;
+
 end.

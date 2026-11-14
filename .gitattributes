@@ -1,0 +1,14 @@
+# Shared Pascal sources and Delphi forms are CP1251. Git must not recode bytes.
+*.pas text eol=crlf
+*.inc text eol=crlf
+*.dpr text eol=crlf
+*.dfm text eol=crlf
+*.cfg text eol=crlf
+*.dof text eol=crlf
+*.cmd text eol=crlf
+*.rc text eol=crlf
+*.lpr text eol=lf
+*.lpi text eol=lf
+*.lfm text eol=lf
+*.md text eol=lf
+*.res binary

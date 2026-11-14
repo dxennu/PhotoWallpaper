@@ -1,11 +1,27 @@
 # Build output
-/bin/*
-!/bin/.gitkeep
+/bin/**
+!/bin/delphi7/
+!/bin/lazarus/
+!/bin/delphi7/.gitkeep
+!/bin/lazarus/.gitkeep
+/build/**
+!/build/delphi7/
+!/build/delphi7/.gitkeep
 /lib/
 /tests/build/
 *.exe
 *.o
 *.ppu
+*.dcu
+*.or
+*.compiled
+*.rst
+*.dbg
+*.map
+*.dsk
+*.local
+*.identcache
+*.~*
 
 # Lazarus session and backups
 *.lps
@@ -18,8 +34,10 @@ settings.json
 photo-index.json
 state.json
 wallpaper-*.jpg
+wallpaper-*.bmp
 task-*.xml
 PhotoWallpaper.log*
+PhotoWallpaper_D7.log*
 *.tmp
 *.building
 *.new

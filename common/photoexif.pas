@@ -1,10 +1,10 @@
 unit PhotoExif;
 
-{$mode objfpc}{$H+}{$codepage utf8}
+{$I photocompiler.inc}
 
 interface
 
-uses Classes, SysUtils, PhotoCore;
+uses PhotoCompat, Classes, SysUtils, PhotoCore;
 
 { Reads only JPEG headers. No external EXIF program or image decoding required. }
 function ReadPhotoExif(const FileName: string; out TakenAt: TDateTime;
@@ -15,55 +15,55 @@ implementation
 type
   TExifReader = class
   private
-    FData: TBytes;
+    FData: TPhotoBytes;
     FLittle: Boolean;
-    function Has(Offset, Count: QWord): Boolean;
-    function U16(Offset: QWord): Word;
-    function U32(Offset: QWord): LongWord;
-    function FindTag(IFD: LongWord; Tag: Word; out Entry: QWord): Boolean;
+    function Has(Offset, Count: Int64): Boolean;
+    function U16(Offset: Int64): Word;
+    function U32(Offset: Int64): LongWord;
+    function FindTag(IFD: LongWord; Tag: Word; out Entry: Int64): Boolean;
   public
-    function Parse(const Data: TBytes; out TakenAt: TDateTime;
+    function Parse(const Data: TPhotoBytes; out TakenAt: TDateTime;
       out Orientation: Integer): Boolean;
   end;
 
-function TExifReader.Has(Offset, Count: QWord): Boolean;
+function TExifReader.Has(Offset, Count: Int64): Boolean;
 begin
-  Result := (Offset <= QWord(Length(FData))) and
-    (Count <= QWord(Length(FData)) - Offset);
+  Result := (Offset <= Int64(Length(FData))) and
+    (Count <= Int64(Length(FData)) - Offset);
 end;
 
-function TExifReader.U16(Offset: QWord): Word;
+function TExifReader.U16(Offset: Int64): Word;
 begin
   if not Has(Offset, 2) then raise EReadError.Create('EXIF: offset outside APP1');
   if FLittle then Result := FData[Offset] or (Word(FData[Offset + 1]) shl 8)
   else Result := (Word(FData[Offset]) shl 8) or FData[Offset + 1];
 end;
 
-function TExifReader.U32(Offset: QWord): LongWord;
+function TExifReader.U32(Offset: Int64): LongWord;
 begin
   if not Has(Offset, 4) then raise EReadError.Create('EXIF: offset outside APP1');
   if FLittle then Result := LongWord(U16(Offset)) or (LongWord(U16(Offset + 2)) shl 16)
   else Result := (LongWord(U16(Offset)) shl 16) or U16(Offset + 2);
 end;
 
-function TExifReader.FindTag(IFD: LongWord; Tag: Word; out Entry: QWord): Boolean;
-var N, I: Integer; Start: QWord;
+function TExifReader.FindTag(IFD: LongWord; Tag: Word; out Entry: Int64): Boolean;
+var N, I: Integer; Start: Int64;
 begin
   Result := False;
   if not Has(IFD, 2) then Exit;
   N := U16(IFD);
-  Start := QWord(IFD) + 2;
-  if not Has(Start, QWord(N) * 12) then Exit;
+  Start := Int64(IFD) + 2;
+  if not Has(Start, Int64(N) * 12) then Exit;
   for I := 0 to N - 1 do
   begin
-    Entry := Start + QWord(I) * 12;
-    if U16(Entry) = Tag then Exit(True);
+    Entry := Start + Int64(I) * 12;
+    if U16(Entry) = Tag then begin Result := True; Exit; end;
   end;
 end;
 
-function TExifReader.Parse(const Data: TBytes; out TakenAt: TDateTime;
+function TExifReader.Parse(const Data: TPhotoBytes; out TakenAt: TDateTime;
   out Orientation: Integer): Boolean;
-var IFD0, ExifIFD, Count, Offset: LongWord; Entry: QWord; S: string; I: Integer;
+var IFD0, ExifIFD, Count, Offset: LongWord; Entry: Int64; S: string; I: Integer;
 begin
   Result := False;
   TakenAt := 0;
@@ -90,7 +90,7 @@ begin
   Offset := U32(Entry + 8);
   if (Count < 19) or not Has(Offset, Count) then Exit;
   SetLength(S, 19);
-  for I := 1 to 19 do S[I] := Chr(FData[QWord(Offset) + I - 1]);
+  for I := 1 to 19 do S[I] := Chr(FData[Int64(Offset) + I - 1]);
   Result := ParseCaptureDate(S, TakenAt);
 end;
 
@@ -101,7 +101,7 @@ var
   Reader: TExifReader;
   B, Marker, Hi, Lo: Byte;
   SegmentLength, DataLength: Integer;
-  Data, Tiff: TBytes;
+  Data, Tiff: TPhotoBytes;
 begin
   Result := False;
   TakenAt := 0;
@@ -134,7 +134,7 @@ begin
           (Data[3] = Ord('f')) and (Data[4] = 0) and (Data[5] = 0) then
         begin
           Tiff := Copy(Data, 6, DataLength - 6);
-          if Reader.Parse(Tiff, TakenAt, Orientation) then Exit(True);
+          if Reader.Parse(Tiff, TakenAt, Orientation) then begin Result := True; Exit; end;
         end;
       end
       else Stream.Seek(DataLength, soCurrent);

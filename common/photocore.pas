@@ -1,16 +1,17 @@
 unit PhotoCore;
 
-{$mode objfpc}{$H+}{$codepage utf8}
+{$I photocompiler.inc}
 
 interface
 
-uses Classes, SysUtils, DateUtils;
+uses PhotoCompat, Classes, SysUtils, DateUtils;
 
 const
   CalendarDays = 366;
   ThreeHours = 3.0 / 24.0;
 
 type
+  TPhotoBytes = array of Byte;
   TChangeMode = (cmDaily, cmThreeHours);
   TRunReason = (rrManual, rrSession, rrCheck);
   TPhoto = record
@@ -64,7 +65,18 @@ function ShouldChange(Mode: TChangeMode; Reason: TRunReason;
   const State: TAppState; LocalNow, UTCNow: TDateTime): Boolean;
 function NormalizedPath(const Path: string): string;
 
+function EmptyState: TAppState;
+
 implementation
+
+function EmptyState: TAppState;
+begin
+  Result.LastSuccessUTC := 0;
+  Result.LastSessionUTC := 0;
+  Result.LastLocalDay := '';
+  Result.LastSource := '';
+  Result.WallpaperSlot := 0;
+end;
 
 constructor TAppSettings.Create;
 begin
@@ -101,7 +113,7 @@ end;
 function CalendarDate(Day: Integer): TDateTime;
 begin
   if (Day < 1) or (Day > CalendarDays) then
-    raise ERangeError.Create(UTF8String('РќРµРІРµСЂРЅС‹Р№ РґРµРЅСЊ РєР°Р»РµРЅРґР°СЂСЏ'));
+    raise ERangeError.Create(PhotoText('Неверный день календаря'));
   Result := EncodeDate(2000, 1, 1) + Day - 1;
 end;
 
@@ -146,15 +158,15 @@ function ShouldChange(Mode: TChangeMode; Reason: TRunReason;
   const State: TAppState; LocalNow, UTCNow: TDateTime): Boolean;
 var Recent: TDateTime;
 begin
-  if Reason = rrManual then Exit(True);
-  if State.LastSuccessUTC = 0 then Exit(True);
-  if Mode = cmDaily then Exit(State.LastLocalDay <> LocalDayText(LocalNow));
+  if Reason = rrManual then begin Result := True; Exit; end;
+  if State.LastSuccessUTC = 0 then begin Result := True; Exit; end;
+  if Mode = cmDaily then begin Result := State.LastLocalDay <> LocalDayText(LocalNow); Exit; end;
   if Reason = rrSession then
   begin
     { The unlock check can win a race with a delayed resume notification. }
     Recent := State.LastSuccessUTC;
     if State.LastSessionUTC > Recent then Recent := State.LastSessionUTC;
-    Exit((UTCNow < Recent) or (UTCNow - Recent >= 10 / SecsPerDay));
+    begin Result := (UTCNow < Recent) or (UTCNow - Recent >= 10 / SecsPerDay); Exit; end;
   end;
   Result := (UTCNow < State.LastSuccessUTC) or
     (UTCNow - State.LastSuccessUTC >= ThreeHours - 1 / SecsPerDay);
@@ -164,7 +176,7 @@ procedure TPhotoIndex.Add(const Photo: TPhoto);
 var Day, N: Integer;
 begin
   if (Photo.FileName = '') or (Photo.Orientation < 1) or (Photo.Orientation > 8) then
-    raise EConvertError.Create(UTF8String('РќРµРєРѕСЂСЂРµРєС‚РЅР°СЏ Р·Р°РїРёСЃСЊ С„РѕС‚РѕРіСЂР°С„РёРё'));
+    raise EConvertError.Create(PhotoText('Некорректная запись фотографии'));
   Day := DateCalendarDay(Photo.TakenAt);
   if FCount = Length(FPhotos) then SetLength(FPhotos, FCount + FCount div 2 + 256);
   FPhotos[FCount] := Photo;
@@ -177,13 +189,13 @@ end;
 
 function TPhotoIndex.PhotoAt(N: Integer): TPhoto;
 begin
-  if (N < 0) or (N >= FCount) then raise ERangeError.Create(UTF8String('РќРµРІРµСЂРЅС‹Р№ РЅРѕРјРµСЂ С„РѕС‚Рѕ'));
+  if (N < 0) or (N >= FCount) then raise ERangeError.Create(PhotoText('Неверный номер фото'));
   Result := FPhotos[N];
 end;
 
 function TPhotoIndex.DayCount(Day: Integer): Integer;
 begin
-  if (Day < 1) or (Day > CalendarDays) then raise ERangeError.Create(UTF8String('РќРµРІРµСЂРЅС‹Р№ РґРµРЅСЊ'));
+  if (Day < 1) or (Day > CalendarDays) then raise ERangeError.Create(PhotoText('Неверный день'));
   Result := FBucketCount[Day];
 end;
 
