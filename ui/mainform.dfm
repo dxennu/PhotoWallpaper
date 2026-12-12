@@ -170,7 +170,7 @@ object MainWindow: TMainWindow
       Height = 36
       Top = 78
       Width = 306
-      Caption = 'Добавить в автозагрузку'
+      Caption = 'Добавить в планировщик'
       OnClick = EnableAutoButtonClick
       TabOrder = 1
     end
@@ -180,7 +180,7 @@ object MainWindow: TMainWindow
       Top = 78
       Width = 306
       Anchors = [akTop, akRight]
-      Caption = 'Убрать из автозагрузки и выйти'
+      Caption = 'Убрать из планировщика и выйти'
       OnClick = DisableAutoButtonClick
       TabOrder = 2
     end

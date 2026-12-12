@@ -5,7 +5,10 @@ unit MainForm;
 interface
 
 uses PhotoCompat, Classes, SysUtils, Forms, Controls, Graphics, Dialogs, StdCtrls,
-  ExtCtrls, ComCtrls, Grids, {$IFNDEF FPC}Messages,{$ENDIF}
+  ExtCtrls, ComCtrls, Grids,
+  {$IFNDEF FPC}
+  Messages,
+  {$ENDIF}
   PhotoCore, PhotoIndexer, PhotoPlatform, PhotoTray;
 
 type
@@ -18,7 +21,6 @@ type
     CurrentFolderEdit: TEdit;
     DatesGrid: TStringGrid;
     DatesGroup: TGroupBox;
-    {$IFDEF FPC}FolderDialog: TSelectDirectoryDialog;{$ENDIF}
     FolderGroup: TGroupBox;
     FolderList: TListBox;
     HeadingLabel: TLabel;
@@ -80,9 +82,17 @@ var MainWindow: TMainWindow;
 
 implementation
 
-uses Windows, {$IFNDEF FPC}FileCtrl,{$ENDIF} ShellApi, PhotoStorage, PhotoScheduler, PhotoEngine;
+uses Windows,
+  {$IFNDEF FPC}
+  FileCtrl,
+  {$ENDIF}
+  ShellApi, PhotoStorage, PhotoScheduler, PhotoEngine;
 
-{$IFDEF FPC}{$R *.lfm}{$ELSE}{$R *.dfm}{$ENDIF}
+{$IFDEF FPC}
+{$R *.lfm}
+{$ELSE}
+{$R *.dfm}
+{$ENDIF}
 
 procedure TMainWindow.Status(const AText: string);
 begin
@@ -141,8 +151,8 @@ end;
 procedure TMainWindow.RefreshAutoStatus;
 begin
   if FAutoEnabled then
-    ScheduleGroup.Caption := PhotoText('Автоматическая смена — автозапуск включён')
-  else ScheduleGroup.Caption := PhotoText('Автоматическая смена — автозапуск выключен');
+    ScheduleGroup.Caption := PhotoText('Автоматическая смена — задания включены')
+  else ScheduleGroup.Caption := PhotoText('Автоматическая смена — задания выключены');
 end;
 
 function TMainWindow.GetTrayAvailable: Boolean;
@@ -251,11 +261,23 @@ begin
 end;
 
 procedure TMainWindow.AddFolderButtonClick(Sender: TObject);
-var I: Integer; Path: string;
+var
+  I: Integer;
+  Path: string;
+  {$IFDEF FPC}
+  Dialog: TSelectDirectoryDialog;
+  {$ENDIF}
 begin
   {$IFDEF FPC}
-  if not FolderDialog.Execute then Exit;
-  Path := FolderDialog.FileName;
+  { Keep the Lazarus-only dialog out of the form designer's component list. }
+  Dialog := TSelectDirectoryDialog.Create(Self);
+  try
+    Dialog.Title := PhotoText('Выберите папку с фотографиями');
+    if not Dialog.Execute then Exit;
+    Path := Dialog.FileName;
+  finally
+    Dialog.Free;
+  end;
   {$ELSE}
   Path := '';
   if not SelectDirectory(PhotoText('Выберите папку с фотографиями'), '', Path) then Exit;
@@ -315,14 +337,14 @@ begin
       StoreConfiguration(True);
       RefreshAutoStatus;
       EnsureTray;
-      Status(PhotoText('Автозапуск и автоматическая смена включены. Значок PhotoWallpaper доступен в трее.'));
+      Status(PhotoText('Задания Планировщика и автоматическая смена включены. Значок PhotoWallpaper доступен в трее.'));
       if not TrayAvailable then
-        Status(PhotoText('Автозапуск включён. Ожидаю готовности трея Windows; окно пока остаётся открытым.'));
+        Status(PhotoText('Задания Планировщика включены. Ожидаю готовности трея Windows; окно пока остаётся открытым.'));
     except
       on E: Exception do
       begin
         RefreshAutoStatus;
-        Status(PhotoText('Не удалось включить автозапуск: ') + E.Message);
+        Status(PhotoText('Не удалось добавить задания в Планировщик: ') + E.Message);
         LogMessage(StatusMemo.Text);
         MessageDlg(StatusMemo.Text, mtError, [mbOK], 0);
       end;
@@ -341,14 +363,14 @@ begin
       RefreshAutoStatus;
       FExitRequested := True;
       DisableAutoButton.Enabled := False;
-      LogMessage(PhotoText('Автозапуск и автоматическая смена отключены. Завершение приложения.'));
+      LogMessage(PhotoText('Задания Планировщика удалены, автоматическая смена отключена. Завершение приложения.'));
       Close;
     except
       on E: Exception do
       begin
         ShowFromTray(nil);
         RefreshAutoStatus;
-        Status(PhotoText('Не удалось отключить автозапуск; приложение осталось открытым: ') + E.Message);
+        Status(PhotoText('Не удалось отключить задания Планировщика; приложение осталось открытым: ') + E.Message);
         LogMessage(StatusMemo.Text);
         MessageDlg(StatusMemo.Text, mtError, [mbOK], 0);
       end;

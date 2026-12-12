@@ -205,7 +205,7 @@ begin
     if not FChangeEnabled then Flags := Flags or MF_GRAYED;
     AppendMenuW(Menu, Flags, CommandChange, PWideChar(Text));
     AppendMenuW(Menu, MF_SEPARATOR, 0, nil);
-    Text := PhotoWide(PhotoText('Убрать из автозагрузки и выйти'));
+    Text := PhotoWide(PhotoText('Убрать из планировщика и выйти'));
     AppendMenuW(Menu, MF_STRING, CommandExit, PWideChar(Text));
     GetCursorPos(P);
     SetForegroundWindow(FWindow);
