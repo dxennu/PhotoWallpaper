@@ -7,17 +7,16 @@ interface
 uses PhotoCompat, Classes, SysUtils, PhotoCore;
 
 function ScheduleTaskPrefix: string;
-procedure ApplySchedule(Settings: TAppSettings; const State: TAppState);
+procedure SaveScheduledSettings(Settings: TAppSettings; const State: TAppState);
 procedure RearmTimer(const State: TAppState);
-procedure RemoveSchedule;
 
 implementation
 
 uses PhotoProcess, DateUtils, Windows, ActiveX, ComObj, Variants,
-  PhotoStorage, PhotoPlatform, PhotoScheduleXML;
+  Contnrs, PhotoStorage, PhotoPlatform, PhotoScheduleXML, PhotoScheduleTasks;
 
 type
-  { Prefix of the Windows SDK ITaskFolder vtable, through GetTask.
+  { Prefix of the Windows SDK ITaskFolder vtable, through DeleteTask.
     Keep the method order and stdcall/HRESULT signatures: safecall or an
     OleVariant call raises an exception before we can inspect "not found".
     The unused preceding methods are required to reach the correct COM slot.
@@ -34,6 +33,25 @@ type
     function DeleteFolder(const SubFolderName: WideString;
       Flags: Longint): HRESULT; stdcall;
     function GetTask(const Path: WideString; out Task: IDispatch): HRESULT; stdcall;
+    function GetTasks(Flags: Longint; out Tasks: IDispatch): HRESULT; stdcall;
+    function DeleteTask(const Name: WideString; Flags: Longint): HRESULT; stdcall;
+  end;
+
+  TWindowsPhotoTaskStore = class(TPhotoTaskStore)
+  private
+    FService, FFolder: OleVariant;
+    FRawFolder: IPhotoTaskFolder;
+    FSettings: TAppSettings;
+    FUserSID: string;
+    FComInitialized: Boolean;
+  public
+    constructor Create(Settings: TAppSettings);
+    destructor Destroy; override;
+    procedure ReadTasks(Tasks: TObjectList); override;
+    procedure DeleteTask(const Name: string); override;
+    procedure WriteTask(Task: TPhotoScheduledTask); override;
+    procedure SaveConfiguration; override;
+    function TaskExists(const Name: string): Boolean;
   end;
 
 function ScheduleTaskPrefix: string;
@@ -41,10 +59,9 @@ begin
   Result := PhotoAppPrefix + InstallationID;
 end;
 
-procedure WriteXML(const FileName, XML: string);
-var Stream: TFileStream; Text: WideString; BOM: Word;
+procedure WriteXML(const FileName: string; const Text: WideString);
+var Stream: TFileStream; BOM: Word;
 begin
-  Text := PhotoWide(XML);
   BOM := $FEFF;
   Stream := TFileStream.Create(FileName, fmCreate);
   try
@@ -58,70 +75,132 @@ begin
   Result := RunConsoleProcess(SystemExe('schtasks.exe'), Args, Output);
 end;
 
-procedure InstallTask(const Suffix, XML: string);
-var FileName, Output: string; Code: Integer;
+function PhotoLookupAccountName(SystemName, AccountName: PWideChar; SID: Pointer;
+  var SIDSize: DWORD; Domain: PWideChar; var DomainSize, SIDUse: DWORD): BOOL; stdcall;
+  external 'advapi32.dll' name 'LookupAccountNameW';
+function PhotoConvertSidToString(SID: Pointer; out Text: PWideChar): BOOL; stdcall;
+  external 'advapi32.dll' name 'ConvertSidToStringSidW';
+
+function AccountSID(const Account: WideString): string;
+var SIDSize, DomainSize, SIDUse, Code: DWORD;
+  SID: Pointer; Domain: array of WideChar; Text: PWideChar;
 begin
-  FileName := AppFile('task-' + Suffix + '.xml');
-  WriteXML(FileName, XML);
-  Code := RunSchTasks(['/Create', '/TN', ScheduleTaskPrefix + '-' + Suffix, '/XML', FileName, '/F'], Output);
-  if Code <> 0 then
-    raise Exception.CreateFmt(PhotoText('Не удалось зарегистрировать задание %s (код %d): %s'),
-      [Suffix, Code, Trim(Output)]);
+  Result := PhotoText(Account);
+  if SameText(Copy(Result, 1, 4), 'S-1-') then Exit;
+  SIDSize := 0;
+  DomainSize := 0;
+  PhotoLookupAccountName(nil, PWideChar(Account), nil, SIDSize, nil, DomainSize, SIDUse);
+  Code := GetLastError;
+  if Code = ERROR_NONE_MAPPED then begin Result := ''; Exit; end;
+  if Code <> ERROR_INSUFFICIENT_BUFFER then
+    raise Exception.Create(SysErrorMessage(Code));
+  GetMem(SID, SIDSize);
+  try
+    SetLength(Domain, DomainSize + 1);
+    if not PhotoLookupAccountName(nil, PWideChar(Account), SID, SIDSize,
+      @Domain[0], DomainSize, SIDUse) then RaiseLastOSError;
+    if not PhotoConvertSidToString(SID, Text) then RaiseLastOSError;
+    try Result := PhotoText(WideString(Text)); finally LocalFree(HLOCAL(Text)); end;
+  finally FreeMem(SID); end;
 end;
 
-function TaskExists(const Name: string): Boolean;
-var
-  Service, Folder: OleVariant;
-  RawFolder: IPhotoTaskFolder;
-  Task: IDispatch;
-  InitResult, QueryResult: HRESULT;
+constructor TWindowsPhotoTaskStore.Create(Settings: TAppSettings);
+var InitResult: HRESULT;
 begin
-  { schtasks reports the same nonzero exit code for "absent" and access/service
-    errors. Use the built-in COM API only to disambiguate a failed query. }
+  inherited Create;
+  FSettings := Settings;
+  FUserSID := UserSID;
   InitResult := CoInitialize(nil);
   if (InitResult < 0) and (Cardinal(InitResult) <> $80010106 {RPC_E_CHANGED_MODE}) then
     OleCheck(InitResult);
-  try
-    Service := CreateOleObject('Schedule.Service');
-    try
-      Service.Connect;
-      Folder := Service.GetFolder(WideString('\'));
-      RawFolder := IDispatch(Folder) as IPhotoTaskFolder;
-      QueryResult := RawFolder.GetTask(PhotoWide(Name), Task);
-      if Cardinal(QueryResult) = $80070002 {HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND)} then
-        Result := False
-      else
-      begin
-        { Access denied, unavailable service, etc. must still abort the save. }
-        OleCheck(QueryResult);
-        Result := True;
-      end;
-    finally
-      Task := nil;
-      RawFolder := nil;
-      Folder := Unassigned;
-      Service := Unassigned;
+  FComInitialized := InitResult >= 0;
+  FService := CreateOleObject('Schedule.Service');
+  FService.Connect;
+  FFolder := FService.GetFolder(WideString('\'));
+  FRawFolder := IDispatch(FFolder) as IPhotoTaskFolder;
+end;
+
+destructor TWindowsPhotoTaskStore.Destroy;
+begin
+  FRawFolder := nil;
+  FFolder := Unassigned;
+  FService := Unassigned;
+  if FComInitialized then CoUninitialize;
+  inherited Destroy;
+end;
+
+procedure TWindowsPhotoTaskStore.ReadTasks(Tasks: TObjectList);
+var Collection, Task, Definition: OleVariant;
+  I, Count: Integer; Name, Description, SID: string; Snapshot: TPhotoScheduledTask;
+begin
+  { Every released version registers tasks in the root folder. Include hidden
+    tasks, and match both builds and every installation path for this user. }
+  Collection := FFolder.GetTasks(1 {TASK_ENUM_HIDDEN});
+  Count := Collection.Count;
+  for I := 1 to Count do
+  begin
+    Task := Collection.Item(I);
+    Name := PhotoText(WideString(Task.Name));
+    if PhotoTaskSuffix(Name) = '' then Continue;
+    Definition := Task.Definition;
+    Description := PhotoText(WideString(Definition.RegistrationInfo.Description));
+    SID := '';
+    if Description = PhotoTaskDescription then
+      SID := AccountSID(WideString(Definition.Principal.UserId));
+    if not IsPhotoTaskForUser(Name, Description, SID, FUserSID) then
+    begin
+      if SameText(Name, ScheduleTaskPrefix + '-' + PhotoTaskSuffix(Name)) then
+        raise Exception.Create(PhotoText('Имя задания занято другим заданием: ') + Name);
+      Continue;
     end;
-  finally
-    if InitResult >= 0 then CoUninitialize;
+    if Integer(Definition.Principal.LogonType) <> 3 {TASK_LOGON_INTERACTIVE_TOKEN} then
+      raise Exception.Create(PhotoText('Неподдерживаемый тип входа у задания: ') + Name);
+    Snapshot := TPhotoScheduledTask.Create(Name, WideString(Task.Xml));
+    try
+      Snapshot.Security := WideString(Task.GetSecurityDescriptor(4 {DACL_SECURITY_INFORMATION}));
+      Tasks.Add(Snapshot);
+    except Snapshot.Free; raise; end;
   end;
 end;
 
-procedure DeleteTask(const Suffix: string);
-var Output: string; Code: Integer;
+function TWindowsPhotoTaskStore.TaskExists(const Name: string): Boolean;
+var Task: IDispatch; QueryResult: HRESULT;
 begin
-  { Only query/delete task names belonging to this EXE path and Windows user. }
-  Code := RunSchTasks(['/Query', '/TN', ScheduleTaskPrefix + '-' + Suffix], Output);
-  if (Code <> 0) and not TaskExists(ScheduleTaskPrefix + '-' + Suffix) then Exit;
-  Code := RunSchTasks(['/Delete', '/TN', ScheduleTaskPrefix + '-' + Suffix, '/F'], Output);
-  if Code <> 0 then raise Exception.Create(PhotoText('Не удалось удалить задание: ') + Trim(Output));
+  QueryResult := FRawFolder.GetTask(PhotoWide(Name), Task);
+  if Cardinal(QueryResult) = $80070002 {ERROR_FILE_NOT_FOUND} then Result := False
+  else begin OleCheck(QueryResult); Result := True; end;
 end;
 
-procedure RemoveSchedule;
+procedure TWindowsPhotoTaskStore.DeleteTask(const Name: string);
+var Code: HRESULT;
 begin
-  DeleteTask('Session');
-  DeleteTask('Check');
-  DeleteTask('Tray');
+  { Raw HRESULT also handles a task removed since the snapshot without stopping
+    Delphi's debugger on an expected OLE exception. Real errors still propagate. }
+  Code := FRawFolder.DeleteTask(PhotoWide(Name), 0);
+  if Cardinal(Code) <> $80070002 {ERROR_FILE_NOT_FOUND} then OleCheck(Code);
+end;
+
+procedure TWindowsPhotoTaskStore.WriteTask(Task: TPhotoScheduledTask);
+var FileName, Output: string; Code: Integer; Registered: OleVariant;
+  RawTask: IDispatch;
+begin
+  FileName := AppFile('task-' + PhotoTaskSuffix(Task.Name) + '.xml');
+  WriteXML(FileName, Task.XML);
+  Code := RunSchTasks(['/Create', '/TN', Task.Name, '/XML', FileName, '/F'], Output);
+  if Code <> 0 then
+    raise Exception.CreateFmt(PhotoText('Не удалось зарегистрировать задание %s (код %d): %s'),
+      [Task.Name, Code, Trim(Output)]);
+  if Task.Security <> '' then
+  begin
+    OleCheck(FRawFolder.GetTask(PhotoWide(Task.Name), RawTask));
+    Registered := RawTask;
+    Registered.SetSecurityDescriptor(Task.Security, $10 {TASK_DONT_ADD_PRINCIPAL_ACE});
+  end;
+end;
+
+procedure TWindowsPhotoTaskStore.SaveConfiguration;
+begin
+  SaveSettings(FSettings);
 end;
 
 function NextRun(const State: TAppState): TDateTime;
@@ -135,22 +214,52 @@ begin
 end;
 
 procedure RearmTimer(const State: TAppState);
+var Lock: TAppMutex; Store: TWindowsPhotoTaskStore; Task: TPhotoScheduledTask;
 begin
-  InstallTask('Check', CheckTaskXML(ExpandFileName(ParamStr(0)), AppDirectory,
-    UserSID, cmThreeHours, NextRun(State)));
+  Lock := TAppMutex.Create('schedule', 10000, True);
+  try
+    if not Lock.Acquired then
+      raise Exception.Create(PhotoText('Другая копия приложения обновляет Планировщик.'));
+    Store := TWindowsPhotoTaskStore.Create(nil);
+    try
+      { A copy superseded by another installation must not recreate its timer. }
+      if not Store.TaskExists(ScheduleTaskPrefix + '-Check') then Exit;
+      Task := TPhotoScheduledTask.Create(ScheduleTaskPrefix + '-Check',
+        PhotoWide(CheckTaskXML(ExpandFileName(ParamStr(0)), AppDirectory,
+          UserSID, cmThreeHours, NextRun(State))));
+      try Store.WriteTask(Task); finally Task.Free; end;
+    finally Store.Free; end;
+  finally Lock.Free; end;
 end;
 
-procedure ApplySchedule(Settings: TAppSettings; const State: TAppState);
+procedure SaveScheduledSettings(Settings: TAppSettings; const State: TAppState);
+var Lock: TAppMutex; Store: TWindowsPhotoTaskStore; Tasks: TObjectList;
+  Exe, SID, Prefix: string;
 begin
-  if not Settings.AutoEnabled then
-  begin
-    RemoveSchedule;
-    Exit;
-  end;
-  InstallTask('Session', SessionTaskXML(ExpandFileName(ParamStr(0)), AppDirectory, UserSID));
-  InstallTask('Check', CheckTaskXML(ExpandFileName(ParamStr(0)), AppDirectory,
-    UserSID, Settings.Mode, NextRun(State)));
-  InstallTask('Tray', TrayTaskXML(ExpandFileName(ParamStr(0)), AppDirectory, UserSID));
+  Lock := TAppMutex.Create('schedule', 10000, True);
+  try
+    if not Lock.Acquired then
+      raise Exception.Create(PhotoText('Другая копия приложения обновляет Планировщик.'));
+    Store := TWindowsPhotoTaskStore.Create(Settings);
+    try
+      Tasks := TObjectList.Create(True);
+      try
+        if Settings.AutoEnabled then
+        begin
+          Exe := ExpandFileName(ParamStr(0));
+          SID := UserSID;
+          Prefix := ScheduleTaskPrefix;
+          Tasks.Add(TPhotoScheduledTask.Create(Prefix + '-Session',
+            PhotoWide(SessionTaskXML(Exe, AppDirectory, SID))));
+          Tasks.Add(TPhotoScheduledTask.Create(Prefix + '-Check',
+            PhotoWide(CheckTaskXML(Exe, AppDirectory, SID, Settings.Mode, NextRun(State)))));
+          Tasks.Add(TPhotoScheduledTask.Create(Prefix + '-Tray',
+            PhotoWide(TrayTaskXML(Exe, AppDirectory, SID))));
+        end;
+        ReplacePhotoTasks(Store, Tasks);
+      finally Tasks.Free; end;
+    finally Store.Free; end;
+  finally Lock.Free; end;
 end;
 
 end.

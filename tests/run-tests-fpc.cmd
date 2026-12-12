@@ -10,11 +10,13 @@ if errorlevel 1 (
 )
 set "TESTOUT=build\tests-fpc"
 if not exist "%TESTOUT%" mkdir "%TESTOUT%"
-for %%T in (core_tests index_save_tests windows_units_check dfm_check export_scheduler_xml) do (
+for %%T in (core_tests schedule_tasks_tests index_save_tests windows_units_check dfm_check export_scheduler_xml) do (
   "%FPCCMD%" -B -Cr -Co -Ci -gl -Fucommon -Ficommon -FU"%TESTOUT%" -FE"%TESTOUT%" "tests\%%T.dpr"
   if errorlevel 1 exit /b 1
 )
 "%TESTOUT%\core_tests.exe"
+if errorlevel 1 exit /b 1
+"%TESTOUT%\schedule_tasks_tests.exe"
 if errorlevel 1 exit /b 1
 "%TESTOUT%\index_save_tests.exe"
 if errorlevel 1 exit /b 1

@@ -12,7 +12,8 @@ type
     FHandle: THandle;
     FAcquired: Boolean;
   public
-    constructor Create(const Purpose: string; WaitMS: DWORD = 0);
+    constructor Create(const Purpose: string; WaitMS: DWORD = 0;
+      AcrossInstallations: Boolean = False);
     destructor Destroy; override;
     property Acquired: Boolean read FAcquired;
   end;
@@ -59,11 +60,14 @@ begin
 end;
 
 
-constructor TAppMutex.Create(const Purpose: string; WaitMS: DWORD);
+constructor TAppMutex.Create(const Purpose: string; WaitMS: DWORD;
+  AcrossInstallations: Boolean);
 var Name: WideString; Code: DWORD;
 begin
   inherited Create;
-  Name := PhotoWide('Local\' + PhotoAppPrefix + InstallationID + '-' + Purpose);
+  if AcrossInstallations then
+    Name := PhotoWide('Local\PhotoWallpaper-' + UserSID + '-' + Purpose)
+  else Name := PhotoWide('Local\' + PhotoAppPrefix + InstallationID + '-' + Purpose);
   FHandle := CreateMutexW(nil, False, PWideChar(Name));
   if FHandle = 0 then RaiseLastOSError;
   Code := WaitForSingleObject(FHandle, WaitMS);

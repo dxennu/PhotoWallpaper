@@ -299,35 +299,22 @@ begin
 end;
 
 procedure TMainWindow.StoreConfiguration(AutoEnabled: Boolean);
-var Settings, PreviousSettings: TAppSettings; State: TAppState; Lock: TAppMutex;
+var Settings: TAppSettings; State: TAppState; Lock: TAppMutex;
 begin
   Lock := TAppMutex.Create('update', 10000);
   try
     if not Lock.Acquired then raise Exception.Create(PhotoText('Сейчас выполняется смена обоев. Повторите сохранение.'));
     Settings := TAppSettings.Create;
-    PreviousSettings := nil;
     try
-      PreviousSettings := LoadSettings;
       Settings.Folders.Assign(FolderList.Items);
       Settings.Mode := TChangeMode(ModeCombo.ItemIndex);
       Settings.RandomFromAll := RandomFromAllCheck.Checked;
       Settings.AutoEnabled := AutoEnabled;
       if AutoEnabled then State := LoadState else State := EmptyState;
-      try
-        ApplySchedule(Settings, State);
-        SaveSettings(Settings);
-        FAutoEnabled := AutoEnabled;
-      except
-        { Restore the previous tasks if a registration or disk write failed. }
-        on E: Exception do
-        begin
-          try ApplySchedule(PreviousSettings, State);
-          except on RollbackError: Exception do LogMessage(PhotoText('Откат Планировщика: ') + RollbackError.Message); end;
-          raise;
-        end;
-      end;
+      { Snapshot and rollback include old installations, not only this EXE. }
+      SaveScheduledSettings(Settings, State);
+      FAutoEnabled := AutoEnabled;
     finally
-      PreviousSettings.Free;
       Settings.Free;
     end;
   finally Lock.Free; end;

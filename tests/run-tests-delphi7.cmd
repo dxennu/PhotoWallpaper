@@ -10,11 +10,13 @@ if not exist "%D7BIN%\dcc32.exe" (
 )
 set "TESTOUT=build\tests-delphi7"
 if not exist "%TESTOUT%" mkdir "%TESTOUT%"
-for %%T in (core_tests index_save_tests windows_units_check dfm_check export_scheduler_xml) do (
+for %%T in (core_tests schedule_tasks_tests index_save_tests windows_units_check dfm_check export_scheduler_xml) do (
   "%D7BIN%\dcc32.exe" -B -$Q+ -$R+ -Ucommon -Icommon -N"%TESTOUT%" -E"%TESTOUT%" "tests\%%T.dpr"
   if errorlevel 1 exit /b 1
 )
 "%TESTOUT%\core_tests.exe"
+if errorlevel 1 exit /b 1
+"%TESTOUT%\schedule_tasks_tests.exe"
 if errorlevel 1 exit /b 1
 "%TESTOUT%\index_save_tests.exe"
 if errorlevel 1 exit /b 1

@@ -13,6 +13,8 @@ function CheckTaskXML(const Exe, WorkDir, SID: string; Mode: TChangeMode;
 
 implementation
 
+uses PhotoScheduleTasks;
+
 function X(const S: string): string;
 begin
   Result := StringReplace(S, '&', '&amp;', [rfReplaceAll]);
@@ -26,7 +28,7 @@ function TaskXML(const Exe, WorkDir, SID, Triggers, Arguments, TimeLimit: string
 begin
   Result := '<?xml version="1.0" encoding="UTF-16"?>' + sLineBreak +
     '<Task version="1.3" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">' +
-    '<RegistrationInfo><Description>PhotoWallpaper: personal photo wallpaper</Description></RegistrationInfo>' +
+    '<RegistrationInfo><Description>' + X(PhotoTaskDescription) + '</Description></RegistrationInfo>' +
     '<Triggers>' + Triggers + '</Triggers>' +
     '<Principals><Principal id="CurrentUser"><UserId>' + X(SID) + '</UserId>' +
     '<LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal></Principals>' +
