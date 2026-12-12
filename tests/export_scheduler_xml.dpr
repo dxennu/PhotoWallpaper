@@ -22,8 +22,6 @@ begin
   ForceDirectories(ParamStr(1));
   Save('session.xml', SessionTaskXML('C:\My Photos & App\PhotoWallpaper.exe',
     'C:\My Photos & App', 'S-1-5-21-111-222-333-1001'));
-  Save('tray.xml', TrayTaskXML('C:\My Photos & App\PhotoWallpaper.exe',
-    'C:\My Photos & App', 'S-1-5-21-111-222-333-1001'));
   Save('daily.xml', CheckTaskXML('C:\My Photos & App\PhotoWallpaper.exe',
     'C:\My Photos & App', 'S-1-5-21-111-222-333-1001', cmDaily, EncodeDate(2026, 10, 29)));
   Save('three-hours.xml', CheckTaskXML('C:\My Photos & App\PhotoWallpaper.exe',

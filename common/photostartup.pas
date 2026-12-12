@@ -9,26 +9,24 @@ procedure RunPhotoApplication;
 implementation
 
 uses Forms, SysUtils, Windows, MainForm, PhotoCompat, PhotoCore,
-  PhotoPlatform, PhotoEngine, PhotoTray, PhotoStorage;
+  PhotoPlatform, PhotoEngine;
 
 procedure RunPhotoApplication;
 var
   UI: TAppMutex;
   Reason: TRunReason;
   I: Integer;
-  AutoMode, TrayMode: Boolean;
+  AutoMode, LegacyTrayMode: Boolean;
   MessageText: string;
-  Settings: TAppSettings;
 begin
   Randomize;
-  EnableDPIAwareness;
   AutoMode := False;
-  TrayMode := False;
+  LegacyTrayMode := False;
   Reason := rrCheck;
   for I := 1 to ParamCount do
   begin
     if ParamStr(I) = '--auto' then AutoMode := True
-    else if ParamStr(I) = '--tray' then TrayMode := True
+    else if ParamStr(I) = '--tray' then LegacyTrayMode := True
     else if ParamStr(I) = '--reason=session' then Reason := rrSession
     else if ParamStr(I) <> '--reason=check' then
     begin
@@ -36,11 +34,15 @@ begin
       Halt(2);
     end;
   end;
-  if AutoMode and TrayMode then
+  if AutoMode and LegacyTrayMode then
   begin
     LogMessage(PhotoText('Аргументы --auto и --tray нельзя использовать вместе.'));
     Halt(2);
   end;
+  { A leftover Tray task from an older release must exit silently, without
+    opening a window. Saving settings removes that legacy task permanently. }
+  if LegacyTrayMode then Exit;
+  EnableDPIAwareness;
   if AutoMode then
   begin
     try
@@ -60,27 +62,16 @@ begin
       UI := TAppMutex.Create('ui');
       if not UI.Acquired then
       begin
-        if not TrayMode and not ActivatePhotoWindow then
-          MessageBoxW(0, PWideChar(PhotoWide(PhotoText('Окно PhotoWallpaper уже открыто или ещё запускается.'))),
+        MessageBoxW(0, PWideChar(PhotoWide(PhotoText('Окно PhotoWallpaper уже открыто или ещё запускается.'))),
             'PhotoWallpaper', MB_OK or MB_ICONINFORMATION);
       end
       else
       begin
-        if TrayMode then
-        begin
-          Settings := LoadSettings;
-          try
-            if not Settings.AutoEnabled then Exit;
-          finally Settings.Free; end;
-        end;
         {$IFDEF FPC}Application.Scaled := True;{$ENDIF}
         Application.Initialize;
         Application.Title := 'PhotoWallpaper';
         Application.CreateForm(TMainWindow, MainWindow);
-        Application.ShowMainForm := not TrayMode or not MainWindow.TrayAvailable;
-        {$IFNDEF FPC}
-        if not Application.ShowMainForm then ShowWindow(Application.Handle, SW_HIDE);
-        {$ENDIF}
+        Application.ShowMainForm := True;
         Application.Run;
       end;
     except

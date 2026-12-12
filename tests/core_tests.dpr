@@ -323,16 +323,7 @@ begin
     (Pos('2026-10-29T12:00:00', S) > 0), 'three-hour timer boundary and repetition');
   Check((Pos('--auto --reason=check', S) > 0) and
     (Pos('<ExecutionTimeLimit>PT10M</ExecutionTimeLimit>', S) > 0), 'wallpaper checks remain short-lived');
-  S := TrayTaskXML('C:\A&B\App.exe', 'C:\A&B', 'S-1-5-21-123');
-  Check((Pos('<Arguments>--tray</Arguments>', S) > 0) and (Pos('--auto', S) = 0),
-    'resident task only launches the tray');
-  Check((Pos('<LogonTrigger>', S) > 0) and (Pos('TimeTrigger', S) = 0) and
-    (Pos('EventTrigger', S) = 0), 'tray starts at logon without extra wallpaper triggers');
-  Check(Pos('<ExecutionTimeLimit>PT0S</ExecutionTimeLimit>', S) > 0,
-    'resident tray has no scheduler time limit');
-  Check((Pos('<LogonType>InteractiveToken</LogonType>', S) > 0) and
-    (Pos('<WakeToRun>false</WakeToRun>', S) > 0) and (Pos('A&amp;B', S) > 0),
-    'tray runs as the logged-in user, escapes paths and never wakes the computer');
+
 end;
 
 procedure TestJSON;

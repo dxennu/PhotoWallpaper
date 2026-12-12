@@ -47,7 +47,7 @@ begin
   else if SameText(Copy(Name, 1, 15), 'PhotoWallpaper-') then
     Tail := Copy(Name, 16, MaxInt)
   else Exit;
-  { All released versions use eight hex digits and one of these suffixes. }
+  { Keep the legacy Tray suffix so settings saves also remove old tray tasks. }
   if Length(Tail) < 10 then Exit;
   for I := 1 to 8 do
     if not (Tail[I] in ['0'..'9', 'a'..'f', 'A'..'F']) then Exit;

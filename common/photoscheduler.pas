@@ -255,8 +255,6 @@ begin
             PhotoWide(SessionTaskXML(Exe, AppDirectory, SID))));
           Tasks.Add(TPhotoScheduledTask.Create(Prefix + '-Check',
             PhotoWide(CheckTaskXML(Exe, AppDirectory, SID, Settings.Mode, NextRun(State)))));
-          Tasks.Add(TPhotoScheduledTask.Create(Prefix + '-Tray',
-            PhotoWide(TrayTaskXML(Exe, AppDirectory, SID))));
         end;
         ReplacePhotoTasks(Store, Tasks);
       finally Tasks.Free; end;

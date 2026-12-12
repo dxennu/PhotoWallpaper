@@ -25,7 +25,7 @@
       </Item2>
     </BuildModes>
     <RequiredPackages Count="1"><Item1><PackageName Value="LCL"/></Item1></RequiredPackages>
-    <Units Count="17">
+    <Units Count="16">
       <Unit0><Filename Value="PhotoWallpaper.lpr"/><IsPartOfProject Value="True"/></Unit0>
       <Unit1><Filename Value="../../ui/mainform.pas"/><IsPartOfProject Value="True"/><ComponentName Value="MainWindow"/><HasResources Value="True"/><ResourceBaseClass Value="Form"/><UnitName Value="MainForm"/></Unit1>
       <Unit2><Filename Value="../../common/photocore.pas"/><IsPartOfProject Value="True"/><UnitName Value="PhotoCore"/></Unit2>
@@ -41,8 +41,7 @@
       <Unit12><Filename Value="../../common/photojson.pas"/><IsPartOfProject Value="True"/><UnitName Value="PhotoJSON"/></Unit12>
       <Unit13><Filename Value="../../common/photoprocess.pas"/><IsPartOfProject Value="True"/><UnitName Value="PhotoProcess"/></Unit13>
       <Unit14><Filename Value="../../common/photostartup.pas"/><IsPartOfProject Value="True"/><UnitName Value="PhotoStartup"/></Unit14>
-      <Unit15><Filename Value="../../common/phototray.pas"/><IsPartOfProject Value="True"/><UnitName Value="PhotoTray"/></Unit15>
-      <Unit16><Filename Value="../../common/photoscheduletasks.pas"/><IsPartOfProject Value="True"/><UnitName Value="PhotoScheduleTasks"/></Unit16>
+      <Unit15><Filename Value="../../common/photoscheduletasks.pas"/><IsPartOfProject Value="True"/><UnitName Value="PhotoScheduleTasks"/></Unit15>
     </Units>
   </ProjectOptions>
   <CompilerOptions>

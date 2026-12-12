@@ -9,7 +9,7 @@ uses PhotoCompat, Classes, SysUtils, Forms, Controls, Graphics, Dialogs, StdCtrl
   {$IFNDEF FPC}
   Messages,
   {$ENDIF}
-  PhotoCore, PhotoIndexer, PhotoPlatform, PhotoTray;
+  PhotoCore, PhotoIndexer, PhotoPlatform;
 
 type
   TMainWindow = class(TForm)
@@ -57,26 +57,16 @@ type
     FIndex: TPhotoIndex;
     FWorker: TIndexThread;
     FIndexLock: TAppMutex;
-    FCloseAfterIndex, FExitRequested, FAutoEnabled: Boolean;
-    FTray: TPhotoTray;
-    procedure ShowFromTray(Sender: TObject);
-    procedure ChangeFromTray(Sender: TObject);
-    procedure ExitFromTray(Sender: TObject);
-    procedure MinimizeToTray(Sender: TObject);
-    procedure HideInTray;
-    function GetTrayAvailable: Boolean;
+    FCloseAfterIndex, FAutoEnabled: Boolean;
     procedure RefreshIndex;
     procedure SetBusy(Value: Boolean);
     procedure Status(const AText: string);
     procedure StoreConfiguration(AutoEnabled: Boolean);
-    procedure EnsureTray;
     procedure RefreshAutoStatus;
     {$IFNDEF FPC}
   protected
     procedure WndProc(var Message: TMessage); override;
     {$ENDIF}
-  public
-    property TrayAvailable: Boolean read GetTrayAvailable;
   end;
 
 var MainWindow: TMainWindow;
@@ -131,23 +121,6 @@ begin
   RefreshIndex;
   SetBusy(False);
   RefreshAutoStatus;
-  try
-    EnsureTray;
-  except
-    on E: Exception do
-    begin
-      Status(PhotoText('Не удалось создать значок в трее: ') + E.Message);
-      LogMessage(StatusMemo.Text);
-    end;
-  end;
-end;
-
-procedure TMainWindow.EnsureTray;
-begin
-  if not FAutoEnabled or (FTray <> nil) then Exit;
-  FTray := TPhotoTray.Create(ShowFromTray, ChangeFromTray, ExitFromTray);
-  FTray.ChangeEnabled := ChangeButton.Enabled;
-  Application.OnMinimize := MinimizeToTray;
 end;
 
 procedure TMainWindow.RefreshAutoStatus;
@@ -157,47 +130,10 @@ begin
   else ScheduleGroup.Caption := PhotoText('Автоматическая смена — задания выключены');
 end;
 
-function TMainWindow.GetTrayAvailable: Boolean;
-begin
-  Result := (FTray <> nil) and FTray.Available;
-end;
-
-procedure TMainWindow.HideInTray;
-begin
-  Hide;
-  {$IFNDEF FPC}ShowWindow(Application.Handle, SW_HIDE);{$ENDIF}
-end;
-
-procedure TMainWindow.MinimizeToTray(Sender: TObject);
-begin
-  if TrayAvailable then HideInTray;
-end;
-
-procedure TMainWindow.ShowFromTray(Sender: TObject);
-begin
-  Application.Restore;
-  {$IFNDEF FPC}ShowWindow(Application.Handle, SW_SHOW);{$ENDIF}
-  if WindowState = wsMinimized then WindowState := wsNormal;
-  Show;
-  BringToFront;
-  SetForegroundWindow(Handle);
-end;
-
-procedure TMainWindow.ChangeFromTray(Sender: TObject);
-begin
-  if not ChangeButton.Enabled then Exit;
-  ChangeButtonClick(Sender);
-end;
-
-procedure TMainWindow.ExitFromTray(Sender: TObject);
-begin
-  DisableAutoButtonClick(Sender);
-end;
-
 {$IFNDEF FPC}
 procedure TMainWindow.WndProc(var Message: TMessage);
 begin
-  { VCL asks CloseQuery on logoff. Hiding in the tray must not veto Windows shutdown. }
+  { VCL may ask CloseQuery while indexing. Allow Windows to end the session. }
   if Message.Msg = WM_QUERYENDSESSION then
   begin
     Message.Result := 1;
@@ -209,8 +145,6 @@ end;
 
 procedure TMainWindow.FormDestroy(Sender: TObject);
 begin
-  Application.OnMinimize := nil;
-  FreeAndNil(FTray);
   FWorker.Free;
   FIndexLock.Free;
   FIndex.Free;
@@ -248,7 +182,6 @@ begin
   IndexButton.Enabled := not Value;
   SaveButton.Enabled := not Value;
   ChangeButton.Enabled := not Value;
-  if FTray <> nil then FTray.ChangeEnabled := not Value;
   ModeCombo.Enabled := not Value;
   RandomFromAllCheck.Enabled := not Value;
   EnableAutoButton.Enabled := not Value;
@@ -327,10 +260,7 @@ begin
     try
       StoreConfiguration(True);
       RefreshAutoStatus;
-      EnsureTray;
-      Status(PhotoText('Задания Планировщика и автоматическая смена включены. Значок PhotoWallpaper доступен в трее.'));
-      if not TrayAvailable then
-        Status(PhotoText('Задания Планировщика включены. Ожидаю готовности трея Windows; окно пока остаётся открытым.'));
+      Status(PhotoText('Задания Планировщика и автоматическая смена включены. Окно можно закрыть.'));
     except
       on E: Exception do
       begin
@@ -352,14 +282,12 @@ begin
         saving AutoEnabled=False. Already queued --auto runs then do nothing. }
       StoreConfiguration(False);
       RefreshAutoStatus;
-      FExitRequested := True;
       DisableAutoButton.Enabled := False;
       LogMessage(PhotoText('Задания Планировщика удалены, автоматическая смена отключена. Завершение приложения.'));
       Close;
     except
       on E: Exception do
       begin
-        ShowFromTray(nil);
         RefreshAutoStatus;
         Status(PhotoText('Не удалось отключить задания Планировщика; приложение осталось открытым: ') + E.Message);
         LogMessage(StatusMemo.Text);
@@ -376,8 +304,7 @@ begin
     try
       StoreConfiguration(FAutoEnabled);
       RefreshAutoStatus;
-      EnsureTray;
-      if FAutoEnabled then Status(PhotoText('Настройки сохранены. Задания Windows: ') + ScheduleTaskPrefix + '-Session / -Check / -Tray')
+      if FAutoEnabled then Status(PhotoText('Настройки сохранены. Задания Windows: ') + ScheduleTaskPrefix + '-Session / -Check')
       else Status(PhotoText('Настройки сохранены. Автоматическая смена отключена.'));
     except
       on E: Exception do
@@ -466,22 +393,19 @@ var MessageText: string;
 begin
   Screen.Cursor := crHourGlass;
   ChangeButton.Enabled := False;
-  if FTray <> nil then FTray.ChangeEnabled := False;
   try
     try
-      if not RunWallpaper(rrManual, MessageText) then ShowFromTray(nil);
+      RunWallpaper(rrManual, MessageText);
       Status(MessageText);
     except
       on E: Exception do
       begin
-        ShowFromTray(nil);
         Status(PhotoText('Не удалось сменить обои: ') + E.Message);
         LogMessage(StatusMemo.Text);
       end;
     end;
   finally
     ChangeButton.Enabled := FWorker = nil;
-    if FTray <> nil then FTray.ChangeEnabled := ChangeButton.Enabled;
     Screen.Cursor := crDefault;
   end;
 end;
@@ -493,12 +417,6 @@ end;
 
 procedure TMainWindow.FormCloseQuery(Sender: TObject; var CanClose: Boolean);
 begin
-  if not FExitRequested and TrayAvailable then
-  begin
-    HideInTray;
-    CanClose := False;
-    Exit;
-  end;
   CanClose := FWorker = nil;
   if not CanClose then
   begin

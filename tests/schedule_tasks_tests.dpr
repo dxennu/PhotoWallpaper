@@ -106,6 +106,9 @@ begin
   Task := TPhotoScheduledTask.Create('PhotoWallpaper-55667788-Check', 'old-lazarus');
   Task.Security := 'old-lazarus-dacl';
   Store.Tasks.Add(Task);
+  Task := TPhotoScheduledTask.Create('PhotoWallpaper-D7-11223344-Tray', 'old-tray');
+  Task.Security := 'old-tray-dacl';
+  Store.Tasks.Add(Task);
   Store.Tasks.Add(TPhotoScheduledTask.Create('Unrelated-task', 'unrelated'));
 end;
 
@@ -114,13 +117,12 @@ begin
   { One reused name also verifies restoration after overwriting the same task. }
   Tasks.Add(TPhotoScheduledTask.Create('PhotoWallpaper-D7-11223344-Session', 'new-session'));
   Tasks.Add(TPhotoScheduledTask.Create('PhotoWallpaper-D7-11223344-Check', 'new-check'));
-  Tasks.Add(TPhotoScheduledTask.Create('PhotoWallpaper-D7-11223344-Tray', 'new-tray'));
 end;
 
 procedure CheckOld(Store: TMemoryStore);
 var I: Integer;
 begin
-  Check(Store.Tasks.Count = 3, 'original task count restored');
+  Check(Store.Tasks.Count = 4, 'original task count restored');
   I := Store.Find('PhotoWallpaper-D7-11223344-Session');
   Check(I >= 0, 'old D7 task restored');
   Check((TPhotoScheduledTask(Store.Tasks[I]).XML = 'old-d7') and
@@ -129,6 +131,10 @@ begin
   Check(I >= 0, 'old Lazarus task restored');
   Check((TPhotoScheduledTask(Store.Tasks[I]).XML = 'old-lazarus') and
     (TPhotoScheduledTask(Store.Tasks[I]).Security = 'old-lazarus-dacl'), 'old Lazarus XML and DACL restored');
+  I := Store.Find('PhotoWallpaper-D7-11223344-Tray');
+  Check(I >= 0, 'legacy tray restored on rollback');
+  Check((TPhotoScheduledTask(Store.Tasks[I]).XML = 'old-tray') and
+    (TPhotoScheduledTask(Store.Tasks[I]).Security = 'old-tray-dacl'), 'legacy tray XML and DACL restored');
   Check(Store.Find('Unrelated-task') >= 0, 'unrelated task retained');
 end;
 
@@ -163,12 +169,12 @@ begin
     FillOld(Store);
     FillNew(Tasks);
     ReplacePhotoTasks(Store, Tasks);
-    Check(Store.Tasks.Count = 4, 'three new tasks plus unrelated task');
+    Check(Store.Tasks.Count = 3, 'two new tasks plus unrelated task');
     Check(Store.Find('PhotoWallpaper-55667788-Check') < 0, 'other build and path removed');
-    Check(Store.Find('PhotoWallpaper-D7-11223344-Tray') >= 0, 'new tray installed');
+    Check(Store.Find('PhotoWallpaper-D7-11223344-Tray') < 0, 'legacy tray removed without replacement');
     Check(Store.Saves = 1, 'configuration saved after task replacement');
     ReplacePhotoTasks(Store, Tasks);
-    Check(Store.Tasks.Count = 4, 'repeated save does not duplicate tasks');
+    Check(Store.Tasks.Count = 3, 'repeated save does not duplicate tasks');
     Tasks.Clear;
     ReplacePhotoTasks(Store, Tasks);
     Check((Store.Tasks.Count = 1) and (Store.Find('Unrelated-task') = 0), 'disabled mode removes all application tasks');
@@ -221,12 +227,12 @@ begin
   TestNames;
   TestSuccess;
   TestFailure(fRead, 0, False, True);
-  for I := 1 to 2 do
+  for I := 1 to 3 do
   begin
     TestFailure(fDelete, I, False, True);
     TestFailure(fDelete, I, True, True);
   end;
-  for I := 1 to 3 do
+  for I := 1 to 2 do
   begin
     TestFailure(fWrite, I, False, True);
     TestFailure(fWrite, I, True, True);

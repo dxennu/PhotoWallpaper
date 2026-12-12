@@ -7,7 +7,6 @@ interface
 uses PhotoCompat, SysUtils, PhotoCore;
 
 function SessionTaskXML(const Exe, WorkDir, SID: string): string;
-function TrayTaskXML(const Exe, WorkDir, SID: string): string;
 function CheckTaskXML(const Exe, WorkDir, SID: string; Mode: TChangeMode;
   NextRunLocal: TDateTime): string;
 
@@ -57,14 +56,6 @@ begin
     '<EventTrigger><Enabled>true</Enabled><Subscription>' + X(Query) +
     '</Subscription><Delay>PT10S</Delay></EventTrigger>';
   Result := TaskXML(Exe, WorkDir, SID, Triggers, '--auto --reason=session', 'PT10M');
-end;
-
-function TrayTaskXML(const Exe, WorkDir, SID: string): string;
-var Triggers: string;
-begin
-  Triggers := '<LogonTrigger><Enabled>true</Enabled><UserId>' + X(SID) +
-    '</UserId><Delay>PT10S</Delay></LogonTrigger>';
-  Result := TaskXML(Exe, WorkDir, SID, Triggers, '--tray', 'PT0S');
 end;
 
 function CheckTaskXML(const Exe, WorkDir, SID: string; Mode: TChangeMode;
