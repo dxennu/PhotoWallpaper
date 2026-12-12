@@ -152,6 +152,19 @@
   Формы DFM/LFM не изменялись. Ручные сценарии переноса и ошибок добавлены в
   [WINDOWS-CHECKLIST.md](WINDOWS-CHECKLIST.md).
 
+## Чтение Item в Delphi 7 — 12 декабря 2026 года
+
+- Исправлено `Collection.Item(I)` на `Collection.Item[I]`: в Task Scheduler
+  [Item является индексируемым свойством](https://learn.microsoft.com/en-us/windows/win32/taskschd/registeredtaskcollection-item),
+  поэтому требуется чтение свойства, а не вызов метода через `OleVariant`.
+  Ошибка `Member not found` возникала при чтении снимка заданий до любых удалений.
+- Повторно скомпилирован и слинкован `windows_units_check.dpr` для Windows x64
+  через Free Pascal 3.2.2. Проверены остальные вызовы COM с параметрами в
+  модуле: GetTasks, GetSecurityDescriptor и SetSecurityDescriptor — методы.
+- Сохранены CP1251 и CRLF, `git diff --check` проходит. Для Delphi 7 в список
+  ручной проверки добавлен обход непустой коллекции под отладчиком.
+  Запуск Windows COM и компиляция настоящим Delphi 7 здесь не выполнялись.
+
 ## Что ещё проверяется на Windows
 
 **Компиляция настоящим Delphi 7 не выполнялась:** его компилятора здесь нет.

@@ -139,7 +139,9 @@ begin
   Count := Collection.Count;
   for I := 1 to Count do
   begin
-    Task := Collection.Item(I);
+    { Item is an indexed COM property, not a method. Brackets request
+      DISPATCH_PROPERTYGET; parentheses fail in Delphi 7 with Member not found. }
+    Task := Collection.Item[I];
     Name := PhotoText(WideString(Task.Name));
     if PhotoTaskSuffix(Name) = '' then Continue;
     Definition := Task.Definition;
