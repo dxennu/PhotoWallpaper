@@ -16,6 +16,26 @@ implementation
 uses PhotoProcess, DateUtils, Windows, ActiveX, ComObj, Variants,
   PhotoStorage, PhotoPlatform, PhotoScheduleXML;
 
+type
+  { Prefix of the Windows SDK ITaskFolder vtable, through GetTask.
+    Keep the method order and stdcall/HRESULT signatures: safecall or an
+    OleVariant call raises an exception before we can inspect "not found".
+    The unused preceding methods are required to reach the correct COM slot.
+    Collection/task outputs use their common IDispatch base interface. }
+  IPhotoTaskFolder = interface(IDispatch)
+    ['{8CFAC062-A080-4C15-9A88-AA7C2AF80DFC}']
+    function Get_Name(out Value: WideString): HRESULT; stdcall;
+    function Get_Path(out Value: WideString): HRESULT; stdcall;
+    function GetFolder(const Path: WideString;
+      out Folder: IPhotoTaskFolder): HRESULT; stdcall;
+    function GetFolders(Flags: Longint; out Folders: IDispatch): HRESULT; stdcall;
+    function CreateFolder(const SubFolderName: WideString; Sddl: OleVariant;
+      out Folder: IPhotoTaskFolder): HRESULT; stdcall;
+    function DeleteFolder(const SubFolderName: WideString;
+      Flags: Longint): HRESULT; stdcall;
+    function GetTask(const Path: WideString; out Task: IDispatch): HRESULT; stdcall;
+  end;
+
 function ScheduleTaskPrefix: string;
 begin
   Result := PhotoAppPrefix + InstallationID;
@@ -50,7 +70,11 @@ begin
 end;
 
 function TaskExists(const Name: string): Boolean;
-var Service, Folder, Task: OleVariant; InitResult: HRESULT;
+var
+  Service, Folder: OleVariant;
+  RawFolder: IPhotoTaskFolder;
+  Task: IDispatch;
+  InitResult, QueryResult: HRESULT;
 begin
   { schtasks reports the same nonzero exit code for "absent" and access/service
     errors. Use the built-in COM API only to disambiguate a failed query. }
@@ -62,17 +86,19 @@ begin
     try
       Service.Connect;
       Folder := Service.GetFolder(WideString('\'));
-      try
-        Task := Folder.GetTask(PhotoWide(Name));
+      RawFolder := IDispatch(Folder) as IPhotoTaskFolder;
+      QueryResult := RawFolder.GetTask(PhotoWide(Name), Task);
+      if Cardinal(QueryResult) = $80070002 {HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND)} then
+        Result := False
+      else
+      begin
+        { Access denied, unavailable service, etc. must still abort the save. }
+        OleCheck(QueryResult);
         Result := True;
-      except
-        on E: EOleSysError do
-          if Cardinal(E.ErrorCode) = $80070002 {HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND)} then
-            Result := False
-          else raise;
       end;
     finally
-      Task := Unassigned;
+      Task := nil;
+      RawFolder := nil;
       Folder := Unassigned;
       Service := Unassigned;
     end;
