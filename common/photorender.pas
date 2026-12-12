@@ -9,7 +9,6 @@ uses PhotoCompat, SysUtils, PhotoCore;
 
 procedure RenderWallpaper(const Photo: TPhoto; const TargetFile: string);
 procedure SetDesktopWallpaper(const FileName: string);
-function PhotoCaption(const Photo: TPhoto): string;
 
 implementation
 
@@ -64,12 +63,6 @@ function GdipDeleteStringFormat(Format: Pointer): Integer; stdcall; external 'gd
 procedure Check(Status: Integer; const Action: string);
 begin
   if Status <> 0 then raise Exception.CreateFmt(PhotoText('%s: ошибка GDI+ %d'), [Action, Status]);
-end;
-
-function PhotoCaption(const Photo: TPhoto): string;
-begin
-  Result := FormatDateTime('dd.mm.yyyy', Photo.TakenAt) + PhotoText(' · ') +
-    ExtractFileName(ExcludeTrailingPathDelimiter(ExtractFilePath(Photo.FileName)));
 end;
 
 procedure RenderWallpaper(const Photo: TPhoto; const TargetFile: string);

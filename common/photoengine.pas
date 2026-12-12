@@ -47,6 +47,12 @@ begin
           LogMessage(MessageText);
           Exit;
         end;
+        if not Settings.RandomFromAll and (Index.DatedCount = 0) then
+        begin
+          MessageText := PhotoText('В индексе только изображения без даты. Включите случайный выбор из всего списка и сохраните настройки.');
+          LogMessage(MessageText);
+          Exit;
+        end;
         Slot := 1 - State.WallpaperSlot;
         Target := AppFile(Format('wallpaper-%d.bmp', [Slot]));
         LastError := '';

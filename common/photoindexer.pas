@@ -114,7 +114,7 @@ end;
 
 procedure TIndexThread.Scan;
 var Stack: TStringList; Folder, Path, Key, Ext: string;
-  SR: TSearchRec; I, Code: Integer; P: TPhoto; HasDate, SkipLink: Boolean;
+  SR: TSearchRec; I, Code: Integer; P: TPhoto; SkipLink: Boolean;
 begin
   Stack := TStringList.Create;
   try
@@ -167,16 +167,14 @@ begin
                   FLock.Acquire;
                   try Inc(FProgress.Processed); finally FLock.Release; end;
                   try
-                    HasDate := ReadPhotoExif(Path, P.TakenAt, P.Orientation);
-                    if HasDate then
-                    begin
-                      P.FileName := ExpandFileName(Path);
-                      FIndex.Add(P);
-                    end;
+                    P.HasDate := ReadPhotoExif(Path, P.TakenAt, P.Orientation);
+                    if not P.HasDate then P.TakenAt := 0;
+                    P.FileName := ExpandFileName(Path);
+                    FIndex.Add(P);
                     FLock.Acquire;
                     try
-                      if HasDate then Inc(FProgress.Indexed)
-                      else Inc(FProgress.WithoutDate);
+                      Inc(FProgress.Indexed);
+                      if not P.HasDate then Inc(FProgress.WithoutDate);
                     finally FLock.Release; end;
                   except
                     on E: Exception do AddError(Path + ': ' + E.Message);
@@ -221,7 +219,6 @@ begin
     begin
       FIndex.IndexedAt := CaptureDateText(Now);
       FIndex.FoundCount := FProgress.Processed;
-      FIndex.NoDateCount := FProgress.WithoutDate;
       FIndex.ErrorCount := FProgress.Errors;
       FLock.Acquire;
       try FProgress.CurrentFolder := PhotoText('Сохранение индекса…'); finally FLock.Release; end;

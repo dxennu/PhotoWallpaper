@@ -33,7 +33,7 @@ object MainWindow: TMainWindow
     Height = 20
     Top = 50
     Width = 840
-    Caption = 'JPEG и PNG из ваших папок · дата съёмки EXIF · оригиналы сохраняются без изменений'
+    Caption = 'JPEG и PNG · с датой и без даты · оригиналы сохраняются без изменений'
   end
   object FolderGroup: TGroupBox
     Left = 16
@@ -79,7 +79,7 @@ object MainWindow: TMainWindow
     Top = 294
     Width = 650
     Anchors = [akTop, akLeft, akRight]
-    Caption = 'Индексация по дате съёмки'
+    Caption = 'Индексация изображений'
     TabOrder = 1
     object IndexButton: TButton
       Left = 12
@@ -126,7 +126,7 @@ object MainWindow: TMainWindow
       Width = 624
       Anchors = [akTop, akLeft, akRight]
       AutoSize = False
-      Caption = 'Обработано файлов: 0   В индекс: 0   Без даты: 0   Ошибок: 0'
+      Caption = 'Обработано файлов: 0   В индекс: 0   Из них без даты: 0   Ошибок: 0'
       WordWrap = True
     end
     object IndexInfoLabel: TLabel
@@ -217,17 +217,18 @@ object MainWindow: TMainWindow
     TabOrder = 3
     object TotalLabel: TLabel
       Left = 12
-      Height = 22
+      Height = 60
       Top = 26
       Width = 314
-      Caption = 'В индексе: 0 фотографий'
+      AutoSize = False
+      Caption = 'В индексе: 0'#13#10'С датой: 0'#13#10'Без даты: 0'
       Font.Style = [fsBold]
       ParentFont = False
     end
     object DatesGrid: TStringGrid
       Left = 12
-      Height = 478
-      Top = 54
+      Height = 438
+      Top = 94
       Width = 318
       Anchors = [akTop, akLeft, akRight, akBottom]
       ColCount = 2
@@ -235,7 +236,7 @@ object MainWindow: TMainWindow
       DefaultRowHeight = 24
       FixedCols = 0
       Options = [goFixedVertLine, goFixedHorzLine, goVertLine, goHorzLine, goRowSelect]
-      RowCount = 367
+      RowCount = 368
       TabOrder = 0
       ColWidths = (
         112

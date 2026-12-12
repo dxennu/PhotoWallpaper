@@ -47,6 +47,8 @@ begin
     begin
       P.FileName := 'C:\Photos\Set' + IntToStr(I mod 123) + '\image-' + IntToStr(I) + '.jpg';
       P.TakenAt := CalendarDate(I mod CalendarDays + 1) + EncodeTime(11, 22, 33, 0);
+      P.HasDate := I mod 5 <> 0;
+      if not P.HasDate then P.TakenAt := 0;
       P.Orientation := I mod 8 + 1;
       Index.Add(P);
     end;
@@ -61,6 +63,15 @@ begin
     Check(Cancelled and (Watch.LastSaved = 1024), 'cancellation during saving is observed');
     Check(ReadTextFile(FileName) = 'previous index', 'cancelled saving preserves the previous file');
     Check(not FileExists(FileName + '.tmp'), 'cancelled saving removes its temporary file');
+
+    Watch.Calls := 0; Watch.LastSaved := 0;
+    Watch.CancelAt := Index.DatedCount + 128 - Index.DatedCount mod 128;
+    Cancelled := False;
+    try SaveIndex(FileName, Index, Watch.Progress);
+    except on E: EAbort do Cancelled := True; end;
+    Check(Cancelled and (Watch.LastSaved > Index.DatedCount), 'cancellation works while streaming undated entries');
+    Check(ReadTextFile(FileName) = 'previous index', 'undated cancellation preserves the previous file');
+    Check(not FileExists(FileName + '.tmp'), 'undated cancellation removes its temporary file');
 
     Watch.Calls := 0; Watch.LastSaved := 0; Watch.CancelAt := -1;
     Started := Now;
@@ -83,7 +94,8 @@ begin
           raise Exception.Create('Calendar bucket mismatch');
         Inc(N, Loaded.DayCount(I));
       end;
-      Check(N = PhotoCount, 'all 366 date buckets and counts round trip');
+      Check((N = Index.DatedCount) and (Loaded.UndatedCount = PhotoCount div 5) and
+        (N + Loaded.UndatedCount = PhotoCount), 'calendar buckets and large undated list round trip');
       for I := 0 to Loaded.Count - 1 do
       begin
         P := Loaded.PhotoAt(I);
@@ -91,6 +103,7 @@ begin
           Length(P.FileName) - Pos('image-', P.FileName) - 9));
         if (P.FileName <> Index.PhotoAt(N).FileName) or
           (P.TakenAt <> Index.PhotoAt(N).TakenAt) or
+          (P.HasDate <> Index.PhotoAt(N).HasDate) or
           (P.Orientation <> Index.PhotoAt(N).Orientation) then
           raise Exception.Create('Photo metadata mismatch');
       end;

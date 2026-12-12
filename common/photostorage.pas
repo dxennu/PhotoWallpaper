@@ -85,7 +85,7 @@ begin
   end;
 end;
 
-function ReadObject(const FileName: string): TJSONObject;
+function ReadObject(const FileName: string; MaxVersion: Integer = 1): TJSONObject;
 var Data: TJSONData;
 begin
   Data := GetJSON(ReadTextFile(FileName));
@@ -96,7 +96,7 @@ begin
   end;
   Result := TJSONObject(Data);
   try
-    if Result.Get('version', 0) <> 1 then
+    if (Result.Get('version', 0) < 1) or (Result.Get('version', 0) > MaxVersion) then
       raise EReadError.Create(PhotoText('Неизвестная версия файла: ') + FileName);
   except
     Result.Free;
@@ -234,10 +234,10 @@ begin
   try
     Stream := TFileStream.Create(Temp, fmCreate);
     try
-      WriteText('{"version":1,"indexed_at":' + JSONStringLiteral(Index.IndexedAt) +
+      WriteText('{"version":2,"indexed_at":' + JSONStringLiteral(Index.IndexedAt) +
         ',"total":' + IntToStr(Index.Count) +
         ',"found":' + IntToStr(Index.FoundCount) +
-        ',"without_date":' + IntToStr(Index.NoDateCount) +
+        ',"without_date":' + IntToStr(Index.UndatedCount) +
         ',"errors":' + IntToStr(Index.ErrorCount) + ',"days":[' + #13#10);
       for D := 1 to CalendarDays do
       begin
@@ -257,7 +257,18 @@ begin
         end;
         WriteText(']}');
       end;
-      WriteText(#13#10 + ']}' + #13#10);
+      WriteText(#13#10 + '],"undated":[');
+      Entries := Index.UndatedItems;
+      for I := 0 to High(Entries) do
+      begin
+        if I > 0 then WriteText(',' + #13#10);
+        P := Index.PhotoAt(Entries[I]);
+        WriteText('{"path":' + JSONStringLiteral(P.FileName) +
+          ',"orientation":' + IntToStr(P.Orientation) + '}');
+        Inc(Saved);
+        if Saved mod 128 = 0 then NotifyProgress;
+      end;
+      WriteText(']}' + #13#10);
       NotifyProgress;
       Flush;
       {$IFDEF WINDOWS}
@@ -276,19 +287,30 @@ end;
 
 function LoadIndex(const FileName: string): TPhotoIndex;
 var Root, Group, Item: TJSONObject; Days, Photos: TJSONArray;
-  D, I: Integer; P: TPhoto; Seen: TStringList; Key: string;
+  D, I, Version: Integer; P: TPhoto; Seen: TStringList; Key: string;
+
+  procedure AddLoadedPhoto;
+  begin
+    if P.FileName = '' then raise EReadError.Create(PhotoText('Неверный путь в индексе'));
+    P.Orientation := Item.Get('orientation', 1);
+    Key := NormalizedPath(P.FileName);
+    if Seen.IndexOf(Key) >= 0 then raise EReadError.Create(PhotoText('Повторный путь в индексе'));
+    Seen.Add(Key);
+    Result.Add(P);
+  end;
+
 begin
   Result := TPhotoIndex.Create;
   if not FileExists(FileName) then Exit;
   try
-    Root := ReadObject(FileName);
+    Root := ReadObject(FileName, 2);
     Seen := TStringList.Create;
     try
       Seen.Sorted := True;
       Seen.CaseSensitive := True;
+      Version := Root.Get('version', 0);
       Result.IndexedAt := Root.Get('indexed_at', '');
       Result.FoundCount := Root.Get('found', 0);
-      Result.NoDateCount := Root.Get('without_date', 0);
       Result.ErrorCount := Root.Get('errors', 0);
       Days := Root.Arrays['days'];
       if Days.Count <> CalendarDays then raise EReadError.Create(PhotoText('В индексе должно быть 366 дат'));
@@ -303,16 +325,30 @@ begin
         begin
           Item := Photos.Objects[I];
           P.FileName := Item.Get('path', '');
+          P.HasDate := True;
           if (P.FileName = '') or not ParseCaptureDate(Item.Get('taken_at', ''), P.TakenAt) then
             raise EReadError.Create(PhotoText('Неверная дата или путь в индексе'));
           if DateCalendarDay(P.TakenAt) <> D + 1 then raise EReadError.Create(PhotoText('Фото записано в неверную дату'));
-          P.Orientation := Item.Get('orientation', 1);
-          Key := NormalizedPath(P.FileName);
-          if Seen.IndexOf(Key) >= 0 then raise EReadError.Create(PhotoText('Повторный путь в индексе'));
-          Seen.Add(Key);
-          Result.Add(P);
+          AddLoadedPhoto;
         end;
       end;
+      if Version >= 2 then
+      begin
+        Photos := Root.Arrays['undated'];
+        if Root.Get('without_date', -1) <> Photos.Count then
+          raise EReadError.Create(PhotoText('Неверный счётчик изображений без даты'));
+        for I := 0 to Photos.Count - 1 do
+        begin
+          Item := Photos.Objects[I];
+          P.FileName := Item.Get('path', '');
+          P.HasDate := False;
+          P.TakenAt := 0;
+          if Item.Get('taken_at', '') <> '' then
+            raise EReadError.Create(PhotoText('В списке без даты обнаружена дата съёмки'));
+          AddLoadedPhoto;
+        end;
+      end;
+      { Version 1 counted skipped files in without_date but stored no entries. }
       if Root.Get('total', -1) <> Result.Count then raise EReadError.Create(PhotoText('Неверное общее число фото'));
     finally
       Seen.Free;

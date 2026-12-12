@@ -155,13 +155,16 @@ var D: Integer;
 begin
   {$IFDEF FPC}DatesGrid.BeginUpdate;{$ELSE}DatesGrid.Perform(WM_SETREDRAW, 0, 0);{$ENDIF}
   try
-    DatesGrid.RowCount := CalendarDays + 1;
+    DatesGrid.RowCount := CalendarDays + 2;
+    DatesGrid.Cells[0, 1] := PhotoText('Без даты');
+    DatesGrid.Cells[1, 1] := IntToStr(FIndex.UndatedCount);
     for D := 1 to CalendarDays do
     begin
-      DatesGrid.Cells[0, D] := FormatDateTime('dd.mm', CalendarDate(D));
-      DatesGrid.Cells[1, D] := IntToStr(FIndex.DayCount(D));
+      DatesGrid.Cells[0, D + 1] := FormatDateTime('dd.mm', CalendarDate(D));
+      DatesGrid.Cells[1, D + 1] := IntToStr(FIndex.DayCount(D));
     end;
-    DatesGrid.Row := DateCalendarDay(Date);
+    if (FIndex.DatedCount = 0) and (FIndex.UndatedCount > 0) then DatesGrid.Row := 1
+    else DatesGrid.Row := DateCalendarDay(Date) + 1;
   finally
     {$IFDEF FPC}
     DatesGrid.EndUpdate;
@@ -170,7 +173,9 @@ begin
     DatesGrid.Invalidate;
     {$ENDIF}
   end;
-  TotalLabel.Caption := Format(PhotoText('В индексе: %d фотографий'), [FIndex.Count]);
+  TotalLabel.Caption := Format(PhotoText('В индексе: %d') + sLineBreak +
+    PhotoText('С датой: %d') + sLineBreak + PhotoText('Без даты: %d'),
+    [FIndex.Count, FIndex.DatedCount, FIndex.UndatedCount]);
   if FIndex.IndexedAt = '' then IndexInfoLabel.Caption := PhotoText('Индекс ещё не создан')
   else IndexInfoLabel.Caption := PhotoText('Последняя индексация: ') + StringReplace(FIndex.IndexedAt, 'T', ' ', []);
 end;
@@ -364,7 +369,7 @@ begin
   if FWorker = nil then Exit;
   P := FWorker.Progress;
   CurrentFolderEdit.Text := P.CurrentFolder;
-  ProgressLabel.Caption := Format(PhotoText('Обработано файлов: %d   В индекс: %d   Без даты: %d   Ошибок: %d'),
+  ProgressLabel.Caption := Format(PhotoText('Обработано файлов: %d   В индекс: %d   Из них без даты: %d   Ошибок: %d'),
     [P.Processed, P.Indexed, P.WithoutDate, P.Errors]);
   if not P.Done then Exit;
   FWorker.WaitFor;
@@ -377,7 +382,7 @@ begin
     FreeAndNil(FIndex);
     FIndex := FWorker.TakeIndex;
     RefreshIndex;
-    Status(Format(PhotoText('Готово. Обработано: %d. Добавлено: %d. Без даты: %d. Ошибок: %d.'),
+    Status(Format(PhotoText('Готово. Обработано: %d. Добавлено: %d. Из них без даты: %d. Ошибок: %d.'),
       [P.Processed, P.Indexed, P.WithoutDate, P.Errors]));
     if P.Errors > 0 then Status(StatusMemo.Text + sLineBreak + PhotoText('Последняя ошибка: ') + P.ErrorMessage);
   end;

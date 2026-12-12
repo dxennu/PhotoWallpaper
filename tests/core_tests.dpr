@@ -207,6 +207,7 @@ begin
   Check(not ParseCaptureDate('2024-01-01T25:00:00', D), 'invalid capture time');
   Index := TPhotoIndex.Create;
   try
+    P.HasDate := True;
     P.Orientation := 1;
     P.FileName := WorkDir + 'before.jpg'; P.TakenAt := EncodeDate(2018, 12, 31); Index.Add(P);
     P.FileName := WorkDir + 'after.jpg'; P.TakenAt := EncodeDate(2022, 1, 2); Index.Add(P);
@@ -246,6 +247,7 @@ begin
   Index := TPhotoIndex.Create;
   try
     P.FileName := WorkDir + 'today.jpg';
+    P.HasDate := True;
     P.TakenAt := EncodeDate(2018, 11, 14); P.Orientation := 1;
     Index.Add(P);
     Items := Index.CandidatesForDistance(Today, 0, P.FileName);
@@ -273,6 +275,7 @@ begin
     Items := Index.AllCandidates('');
     Check(Length(Items) = 0, 'all-photo selection handles an empty index');
     P.FileName := WorkDir + 'random-0.jpg';
+    P.HasDate := True;
     P.TakenAt := EncodeDate(2018, 11, 14); P.Orientation := 1;
     Index.Add(P);
     Items := Index.AllCandidates(P.FileName);
@@ -410,19 +413,20 @@ begin
     try
       Worker.StartScanning; Worker.WaitFor; P := Worker.Progress;
       Check(P.Done and not P.Cancelled and (P.Processed = 6) and
-        (P.Indexed = 4) and (P.WithoutDate = 2) and (P.Errors = 0), 'mixed JPEG/PNG recursive scan, overlapping roots and counters');
+        (P.Indexed = 6) and (P.WithoutDate = 2) and (P.Errors = 0), 'mixed JPEG/PNG recursive scan, overlapping roots and counters');
     finally Worker.Free; end;
     Loaded := LoadIndex(OutputFile);
     try
-      Check(Loaded.Count = 4, 'one shared index contains both formats');
+      Check((Loaded.Count = 6) and (Loaded.DatedCount = 4) and (Loaded.UndatedCount = 2),
+        'one shared index contains both formats and a separate undated list');
       PNGCount := 0;
       for I := 0 to Loaded.Count - 1 do
         if SameText(ExtractFileExt(Loaded.PhotoAt(I).FileName), '.png') then Inc(PNGCount);
-      Check(PNGCount = 2, 'both PNG paths survive index save/load');
+      Check(PNGCount = 3, 'all PNG paths including undated survive index save/load');
       Items := Loaded.CandidatesForDistance(EncodeDate(2026, 8, 15), 0, '');
       Check(Length(Items) = 2, 'date candidates mix JPEG and PNG');
       Items := Loaded.AllCandidates('');
-      Check(Length(Items) = 4, 'random selection uses one common list');
+      Check(Length(Items) = 6, 'random selection includes dated and undated images');
     finally Loaded.Free; end;
     Before := ReadTextFile(OutputFile);
     Worker := TIndexThread.Create(Folders, OutputFile);
@@ -442,6 +446,141 @@ begin
   DeleteFile(Child + '/d.PNG'); DeleteFile(Child + '/e.png');
   DeleteFile(Child + '/no-date.png'); DeleteFile(Child + '/ignored.gif');
   RemoveDir(Child); RemoveDir(Root);
+end;
+
+procedure TestUndatedIndex;
+var Index, Loaded: TPhotoIndex; P: TPhoto; Items: TIntegerArray;
+  FileName, ValidJSON, LegacyJSON, Caption: string; I, Distance, N: Integer;
+  DateOnly: Boolean;
+
+  procedure RejectJSON(const Text, Name: string);
+  var Bad: TPhotoIndex; Rejected: Boolean;
+  begin
+    AtomicWriteText(FileName, Text);
+    Rejected := False;
+    try Bad := LoadIndex(FileName); Bad.Free;
+    except on E: EReadError do Rejected := True; end;
+    Check(Rejected, Name);
+  end;
+
+begin
+  FileName := WorkDir + 'undated-index.json';
+  Index := TPhotoIndex.Create;
+  try
+    P.FileName := WorkDir + 'screen.png'; P.HasDate := False;
+    P.TakenAt := EncodeDate(2025, 6, 8); P.Orientation := 6;
+    Index.Add(P);
+    Check((Index.Count = 1) and (Index.UndatedCount = 1) and (Index.DatedCount = 0),
+      'undated photo has its own bucket');
+    Check((not Index.PhotoAt(0).HasDate) and (Index.PhotoAt(0).TakenAt = 0),
+      'unknown date is explicit and stale dates are cleared');
+    Items := Index.AllCandidates(P.FileName);
+    Check((Length(Items) = 1) and (Items[0] = 0), 'one undated photo can be selected again');
+    P.FileName := WorkDir + 'dated.jpg'; P.HasDate := True;
+    P.TakenAt := EncodeDate(2018, 8, 15); Index.Add(P);
+    P.FileName := WorkDir + 'zero-date.jpg'; P.TakenAt := 0; Index.Add(P);
+    Check((Index.DatedCount = 2) and (Index.UndatedCount = 1),
+      'a real date at TDateTime zero is not confused with unknown date');
+    Caption := PhotoCaption(Index.PhotoAt(0));
+    Check(Pos(PhotoText('Без даты'), Caption) = 1, 'undated caption has no invented calendar date');
+    Check(Pos('15.08.2018', PhotoCaption(Index.PhotoAt(1))) = 1, 'dated caption still includes capture date');
+    Check(Pos('30.12.1899', PhotoCaption(Index.PhotoAt(2))) = 1, 'valid zero date retains its caption');
+    N := 0; DateOnly := True;
+    for Distance := 0 to CalendarDays div 2 do
+    begin
+      Items := Index.CandidatesForDistance(EncodeDate(2026, 8, 15), Distance, '');
+      Inc(N, Length(Items));
+      for I := 0 to High(Items) do DateOnly := DateOnly and Index.PhotoAt(Items[I]).HasDate;
+    end;
+    Check(DateOnly and (N = 2), 'calendar and nearest-day search exclude undated at every distance');
+    Items := Index.AllCandidates(Index.PhotoAt(0).FileName);
+    Check((Length(Items) = 3) and (Items[2] = 0), 'random pool combines both lists and avoids the last undated image');
+    SaveIndex(FileName, Index);
+    ValidJSON := ReadTextFile(FileName);
+    Check((Pos('"version":2', ValidJSON) > 0) and (Pos('"undated":[', ValidJSON) > 0),
+      'index version two persists a separate undated list');
+    Loaded := LoadIndex(FileName);
+    try
+      Check((Loaded.Count = 3) and (Loaded.DatedCount = 2) and (Loaded.UndatedCount = 1),
+        'dated and undated counts round trip');
+      Items := Loaded.UndatedItems;
+      P := Loaded.PhotoAt(Items[0]);
+      Check((not P.HasDate) and (P.TakenAt = 0) and (P.Orientation = 6) and
+        SameFileName(P.FileName, WorkDir + 'screen.png'), 'undated path and orientation round trip');
+      Check(Pos('taken_at', Copy(ValidJSON, Pos('"undated":', ValidJSON), MaxInt)) = 0,
+        'undated JSON has no fabricated taken_at');
+    finally Loaded.Free; end;
+    RejectJSON(StringReplace(ValidJSON, '"without_date":1', '"without_date":0', []),
+      'inconsistent undated count rejected');
+    RejectJSON(StringReplace(ValidJSON, 'screen.png', 'dated.jpg', [rfReplaceAll]),
+      'duplicate path across dated and undated lists rejected');
+    RejectJSON(StringReplace(ValidJSON, '"undated":[{',
+      '"undated":[{"taken_at":"2020-01-01T00:00:00",', []), 'date in undated list rejected');
+    RejectJSON(StringReplace(ValidJSON, '"undated":[', '"other":[', []),
+      'version two requires the undated list');
+  finally Index.Free; end;
+  Index := TPhotoIndex.Create;
+  try
+    P.FileName := WorkDir + 'legacy.jpg'; P.HasDate := True;
+    P.TakenAt := EncodeDate(2018, 8, 15); P.Orientation := 1;
+    Index.Add(P); SaveIndex(FileName, Index);
+    LegacyJSON := StringReplace(ReadTextFile(FileName), '"version":2', '"version":1', []);
+    LegacyJSON := StringReplace(LegacyJSON, ',"undated":[]', '', []);
+    LegacyJSON := StringReplace(LegacyJSON, '"without_date":0', '"without_date":75', []);
+    AtomicWriteText(FileName, LegacyJSON);
+    Loaded := LoadIndex(FileName);
+    try
+      Check((Loaded.Count = 1) and (Loaded.DatedCount = 1) and (Loaded.UndatedCount = 0),
+        'legacy v1 skipped count does not invent undated entries');
+      SaveIndex(FileName, Loaded);
+      Check(Pos('"version":2', ReadTextFile(FileName)) > 0, 'legacy index upgrades on save');
+    finally Loaded.Free; end;
+  finally Index.Free; DeleteFile(FileName); end;
+end;
+
+procedure TestUndatedScreenshots;
+const Count = 75;
+var Root, FileName, OutputFile: string; Folders: TStringList; Worker: TIndexThread;
+  Progress: TIndexProgress; Index: TPhotoIndex; Items: TIntegerArray;
+  I, D, Candidates: Integer;
+begin
+  Root := WorkDir + 'screenshots'; ForceDirectories(Root);
+  OutputFile := WorkDir + 'screenshots-index.json';
+  for I := 1 to Count do
+    MakePNG(Root + PathDelim + IntToStr(I) + '.png', '2018:08:15 13:14:15', True, 1, False);
+  Folders := TStringList.Create;
+  try
+    Folders.Add(Root);
+    Worker := TIndexThread.Create(Folders, OutputFile);
+    try
+      Worker.StartScanning; Worker.WaitFor; Progress := Worker.Progress;
+      Check(Progress.Done and not Progress.Cancelled and (Progress.Processed = Count) and
+        (Progress.Indexed = Count) and (Progress.WithoutDate = Count) and (Progress.Errors = 0),
+        'all 75 screenshots without EXIF are indexed');
+    finally Worker.Free; end;
+    Index := LoadIndex(OutputFile);
+    try
+      Check((Index.Count = Count) and (Index.UndatedCount = Count) and (Index.DatedCount = 0),
+        'screenshots-only index survives restart');
+      Items := Index.AllCandidates('');
+      Check(Length(Items) = Count, 'random selection works with no dated photos');
+      Candidates := 0;
+      for D := 0 to CalendarDays div 2 do
+      begin
+        Items := Index.CandidatesForDistance(Date, D, '');
+        Inc(Candidates, Length(Items));
+      end;
+      Check(Candidates = 0, 'date mode never falls back to screenshots without dates');
+    finally Index.Free; end;
+  finally
+    Folders.Free;
+    DeleteFile(OutputFile);
+    for I := 1 to Count do
+    begin
+      FileName := Root + PathDelim + IntToStr(I) + '.png'; DeleteFile(FileName);
+    end;
+    RemoveDir(Root);
+  end;
 end;
 
 procedure TestScheduleXML;
@@ -580,6 +719,8 @@ begin
     TestSharedText;
     TestCommandArguments;
     TestIndexer;
+    TestUndatedIndex;
+    TestUndatedScreenshots;
     TestScheduleXML;
     WriteLn('All ', Passed, ' checks passed.');
     RemoveDir(WorkDir);

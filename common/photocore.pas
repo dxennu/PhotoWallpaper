@@ -17,6 +17,7 @@ type
   TPhoto = record
     FileName: string;
     TakenAt: TDateTime;
+    HasDate: Boolean;
     Orientation: Integer;
   end;
   TIntegerArray = array of Integer;
@@ -41,20 +42,25 @@ type
   private
     FPhotos: TPhotoArray;
     FCount: Integer;
-    FBuckets: array[1..CalendarDays] of TIntegerArray;
-    FBucketCount: array[1..CalendarDays] of Integer;
+    FBuckets: array[0..CalendarDays] of TIntegerArray;
+    FBucketCount: array[0..CalendarDays] of Integer;
+    function GetUndatedCount: Integer;
+    function GetDatedCount: Integer;
     procedure ShuffleCandidates(var Items: TIntegerArray; const LastSource: string);
   public
     IndexedAt: string;
-    FoundCount, NoDateCount, ErrorCount: Integer;
+    FoundCount, ErrorCount: Integer;
     procedure Add(const Photo: TPhoto);
     function PhotoAt(N: Integer): TPhoto;
     function DayCount(Day: Integer): Integer;
     function DayItems(Day: Integer): TIntegerArray;
+    function UndatedItems: TIntegerArray;
     function AllCandidates(const LastSource: string): TIntegerArray;
     function CandidatesForDistance(Today: TDateTime; Distance: Integer;
       const LastSource: string): TIntegerArray;
     property Count: Integer read FCount;
+    property UndatedCount: Integer read GetUndatedCount;
+    property DatedCount: Integer read GetDatedCount;
   end;
 
 function CalendarDay(Month, Day: Word): Integer;
@@ -63,6 +69,7 @@ function CalendarDate(Day: Integer): TDateTime;
 function DayDistance(A, B: Integer): Integer;
 function ParseCaptureDate(const Text: string; out Value: TDateTime): Boolean;
 function CaptureDateText(Value: TDateTime): string;
+function PhotoCaption(const Photo: TPhoto): string;
 function LocalDayText(Value: TDateTime): string;
 function ShouldChange(Mode: TChangeMode; Reason: TRunReason;
   const State: TAppState; LocalNow, UTCNow: TDateTime): Boolean;
@@ -153,6 +160,14 @@ begin
   Result := FormatDateTime('yyyy-mm-dd"T"hh:nn:ss', Value);
 end;
 
+function PhotoCaption(const Photo: TPhoto): string;
+begin
+  if Photo.HasDate then Result := FormatDateTime('dd.mm.yyyy', Photo.TakenAt)
+  else Result := PhotoText('Без даты');
+  Result := Result + PhotoText(' · ') +
+    ExtractFileName(ExcludeTrailingPathDelimiter(ExtractFilePath(Photo.FileName)));
+end;
+
 function LocalDayText(Value: TDateTime): string;
 begin
   Result := FormatDateTime('yyyy-mm-dd', Value);
@@ -181,9 +196,10 @@ var Day, N: Integer;
 begin
   if (Photo.FileName = '') or (Photo.Orientation < 1) or (Photo.Orientation > 8) then
     raise EConvertError.Create(PhotoText('Некорректная запись фотографии'));
-  Day := DateCalendarDay(Photo.TakenAt);
+  if Photo.HasDate then Day := DateCalendarDay(Photo.TakenAt) else Day := 0;
   if FCount = Length(FPhotos) then SetLength(FPhotos, FCount + FCount div 2 + 256);
   FPhotos[FCount] := Photo;
+  if not Photo.HasDate then FPhotos[FCount].TakenAt := 0;
   N := FBucketCount[Day];
   if N = Length(FBuckets[Day]) then SetLength(FBuckets[Day], N + N div 2 + 16);
   FBuckets[Day][N] := FCount;
@@ -206,6 +222,21 @@ end;
 function TPhotoIndex.DayItems(Day: Integer): TIntegerArray;
 begin
   Result := Copy(FBuckets[Day], 0, DayCount(Day));
+end;
+
+function TPhotoIndex.GetUndatedCount: Integer;
+begin
+  Result := FBucketCount[0];
+end;
+
+function TPhotoIndex.GetDatedCount: Integer;
+begin
+  Result := FCount - UndatedCount;
+end;
+
+function TPhotoIndex.UndatedItems: TIntegerArray;
+begin
+  Result := Copy(FBuckets[0], 0, UndatedCount);
 end;
 
 function TPhotoIndex.CandidatesForDistance(Today: TDateTime; Distance: Integer;
