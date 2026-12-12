@@ -364,7 +364,7 @@ begin
   if FWorker = nil then Exit;
   P := FWorker.Progress;
   CurrentFolderEdit.Text := P.CurrentFolder;
-  ProgressLabel.Caption := Format(PhotoText('Обработано JPEG: %d   В индекс: %d   Без даты: %d   Ошибок: %d'),
+  ProgressLabel.Caption := Format(PhotoText('Обработано файлов: %d   В индекс: %d   Без даты: %d   Ошибок: %d'),
     [P.Processed, P.Indexed, P.WithoutDate, P.Errors]);
   if not P.Done then Exit;
   FWorker.WaitFor;

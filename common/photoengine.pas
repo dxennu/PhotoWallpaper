@@ -101,7 +101,7 @@ begin
             Exit;
           end;
         end;
-        MessageText := PhotoText('¬ индексе нет доступных JPEG дл€ установки. ') + LastError;
+        MessageText := PhotoText('¬ индексе нет доступных изображений дл€ установки. ') + LastError;
         LogMessage(MessageText);
       finally Index.Free; end;
     finally Settings.Free; end;

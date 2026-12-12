@@ -162,7 +162,7 @@ begin
               else
               begin
                 Ext := LowerCase(ExtractFileExt(Path));
-                if (Ext = '.jpg') or (Ext = '.jpeg') then
+                if (Ext = '.jpg') or (Ext = '.jpeg') or (Ext = '.png') then
                 begin
                   FLock.Acquire;
                   try Inc(FProgress.Processed); finally FLock.Release; end;

@@ -53,6 +53,124 @@ begin
   try S.WriteBuffer(B[0], Length(B)); finally S.Free; end;
 end;
 
+procedure MakePNG(const FileName, Capture: string; Little: Boolean;
+  Orientation: Integer; IncludeExif: Boolean = True; AfterPixels: Boolean = False;
+  IncludeOriginal: Boolean = True; InvalidOffset: Boolean = False;
+  BadCRC: Boolean = False);
+const
+  Signature: array[0..7] of Byte = ($89, $50, $4E, $47, $0D, $0A, $1A, $0A);
+  Pixels: array[0..12] of Byte = ($78, $9C, $63, $F8, $CF, $C0, $D0, $00, $00, $04, $81, $01, $80);
+var Stream: TFileStream; Tiff, Header, Data: TPhotoBytes;
+  procedure BE32(Value: LongWord);
+  var B: array[0..3] of Byte;
+  begin
+    B[0] := (Value shr 24) and 255; B[1] := (Value shr 16) and 255;
+    B[2] := (Value shr 8) and 255; B[3] := Value and 255;
+    Stream.WriteBuffer(B, 4);
+  end;
+  procedure Chunk(const Name: AnsiString; const Bytes: array of Byte; Corrupt: Boolean);
+  var CRC: LongWord; J, Bit: Integer; Value: Byte;
+  begin
+    BE32(Length(Bytes));
+    Stream.WriteBuffer(Name[1], 4);
+    if Length(Bytes) > 0 then Stream.WriteBuffer(Bytes[0], Length(Bytes));
+    CRC := $FFFFFFFF;
+    for J := 0 to Length(Bytes) + 3 do
+    begin
+      if J < 4 then Value := Ord(Name[J + 1]) else Value := Bytes[J - 4];
+      CRC := CRC xor Value;
+      for Bit := 1 to 8 do
+        if (CRC and 1) <> 0 then CRC := (CRC shr 1) xor $EDB88320
+        else CRC := CRC shr 1;
+    end;
+    CRC := CRC xor $FFFFFFFF;
+    if Name = 'IEND' then Check(CRC = $AE426082, 'fixture uses standard PNG CRC');
+    if Corrupt then CRC := CRC xor 1;
+    BE32(CRC);
+  end;
+begin
+  MakeExif(FileName, Capture, Little, Orientation, InvalidOffset, IncludeOriginal);
+  Stream := TFileStream.Create(FileName, fmOpenRead);
+  try
+    Stream.Position := 12;
+    SetLength(Tiff, 76);
+    Stream.ReadBuffer(Tiff[0], Length(Tiff));
+  finally Stream.Free; end;
+  Stream := TFileStream.Create(FileName, fmCreate);
+  try
+    Stream.WriteBuffer(Signature, SizeOf(Signature));
+    SetLength(Header, 13);
+    Header[3] := 1; Header[7] := 1; Header[8] := 8; Header[9] := 6;
+    Chunk('IHDR', Header, False);
+    { Valid modification time must never substitute for DateTimeOriginal. }
+    SetLength(Data, 7);
+    Data[0] := 7; Data[1] := 234; Data[2] := 12; Data[3] := 12;
+    Chunk('tIME', Data, False);
+    if IncludeExif and not AfterPixels then Chunk('eXIf', Tiff, BadCRC);
+    Chunk('IDAT', Pixels, False);
+    if IncludeExif and AfterPixels then Chunk('eXIf', Tiff, BadCRC);
+    SetLength(Data, 0);
+    Chunk('IEND', Data, False);
+  finally Stream.Free; end;
+end;
+
+procedure TestPNGExif;
+var D: TDateTime; O, I: Integer; FileName: string;
+  Stream: TFileStream; B: Byte; Before: string;
+begin
+  FileName := WorkDir + 'fixture.png';
+  for I := 1 to 8 do
+  begin
+    MakePNG(FileName, '2018:08:15 13:14:15', True, I);
+    Before := ReadTextFile(FileName);
+    Check(ReadPhotoExif(FileName, D, O) and (O = I) and
+      (CaptureDateText(D) = '2018-08-15T13:14:15'), 'PNG EXIF orientation ' + IntToStr(I));
+    Check(ReadTextFile(FileName) = Before, 'PNG original is not modified');
+  end;
+  MakePNG(FileName, '2020:02:29 00:00:00', False, 6);
+  Check(ReadPhotoExif(FileName, D, O) and (O = 6) and
+    (LocalDayText(D) = '2020-02-29'), 'PNG big endian EXIF and leap day');
+  MakePNG(FileName, '2018:08:15 13:14:15', True, 1, True, True);
+  Check(ReadPhotoExif(FileName, D, O) and (LocalDayText(D) = '2018-08-15'),
+    'PNG EXIF after IDAT is found');
+  MakePNG(FileName, '2018:08:15 13:14:15', True, 1, False);
+  Check(not ReadPhotoExif(FileName, D, O), 'PNG without EXIF is skipped despite tIME');
+  MakePNG(FileName, '2018:08:15 13:14:15', True, 1, True, False, False);
+  Check(not ReadPhotoExif(FileName, D, O), 'PNG CreateDate is not a capture-date fallback');
+  MakePNG(FileName, '2018:08:15 13:14:15', True, 1, True, False, True, True);
+  Check(not ReadPhotoExif(FileName, D, O), 'PNG out of bounds TIFF offset is skipped');
+  MakePNG(FileName, '2019:02:29 00:00:00', True, 1);
+  Check(not ReadPhotoExif(FileName, D, O), 'PNG invalid capture date is skipped');
+  MakePNG(FileName, '2018:08:15 13:14:15', True, 1, True, False, True, False, True);
+  Check(not ReadPhotoExif(FileName, D, O), 'PNG damaged EXIF CRC is rejected');
+  MakePNG(FileName, '2018:08:15 13:14:15', True, 1);
+  Stream := TFileStream.Create(FileName, fmOpenReadWrite);
+  try Stream.Size := 65; finally Stream.Free; end;
+  Check(not ReadPhotoExif(FileName, D, O), 'PNG truncated metadata is skipped');
+  MakePNG(FileName, '2018:08:15 13:14:15', True, 1);
+  Stream := TFileStream.Create(FileName, fmOpenReadWrite);
+  try
+    Stream.Position := 52; { eXIf length after signature, IHDR and tIME }
+    B := $FF; Stream.WriteBuffer(B, 1);
+  finally Stream.Free; end;
+  Check(not ReadPhotoExif(FileName, D, O), 'PNG chunk length cannot overflow');
+  MakePNG(FileName, '2018:08:15 13:14:15', True, 1);
+  Stream := TFileStream.Create(FileName, fmOpenReadWrite);
+  try
+    Stream.Position := 52;
+    B := 1; Stream.WriteBuffer(B, 1);
+    B := 0; Stream.WriteBuffer(B, 1); Stream.WriteBuffer(B, 1);
+    B := 1; Stream.WriteBuffer(B, 1);
+    Stream.Size := 60 + 16 * 1024 * 1024 + 1 + 4;
+  finally Stream.Free; end;
+  Check(not ReadPhotoExif(FileName, D, O), 'PNG EXIF allocation is bounded');
+  MakePNG(FileName, '2018:08:15 13:14:15', True, 1);
+  Stream := TFileStream.Create(FileName, fmOpenReadWrite);
+  try Stream.Position := 7; B := 0; Stream.WriteBuffer(B, 1); finally Stream.Free; end;
+  Check(not ReadPhotoExif(FileName, D, O), 'PNG signature must match in full');
+  DeleteFile(FileName);
+end;
+
 procedure TestExif;
 var D: TDateTime; O, I: Integer; FileName: string;
 begin
@@ -75,7 +193,7 @@ begin
   MakeExif(FileName, '2020:02:29 00:00:00', True, 1, False, False);
   Check(not ReadPhotoExif(FileName, D, O), 'CreateDate is not a DateTimeOriginal fallback');
   AtomicWriteText(FileName, 'not a JPEG');
-  Check(not ReadPhotoExif(FileName, D, O), 'non JPEG rejected');
+  Check(not ReadPhotoExif(FileName, D, O), 'unsupported image signature rejected');
   DeleteFile(FileName);
 end;
 
@@ -273,13 +391,17 @@ end;
 procedure TestIndexer;
 var Folders: TStringList; Worker: TIndexThread; P: TIndexProgress;
   Root, Child, OutputFile, Before: string; Loaded: TPhotoIndex;
+  Items: TIntegerArray; I, PNGCount: Integer;
 begin
   Root := WorkDir + 'photos'; Child := Root + PathDelim + 'sub';
   ForceDirectories(Child);
   MakeExif(Root + '/a.JPG', '2018:08:15 13:14:15', True, 1);
   MakeExif(Child + '/b.jpeg', '2020:02:29 00:00:00', False, 6);
   MakeExif(Child + '/c.jpg', '2020:02:29 00:00:00', True, 1, False, False);
-  AtomicWriteText(Child + '/ignored.png', 'not a JPEG');
+  MakePNG(Child + '/d.PNG', '2018:08:15 13:14:15', True, 1);
+  MakePNG(Child + '/e.png', '2020:02:29 00:00:00', False, 6, True, True);
+  MakePNG(Child + '/no-date.png', '2018:08:15 13:14:15', True, 1, False);
+  AtomicWriteText(Child + '/ignored.gif', 'not a supported format');
   OutputFile := WorkDir + 'scan.json';
   Folders := TStringList.Create;
   try
@@ -287,11 +409,21 @@ begin
     Worker := TIndexThread.Create(Folders, OutputFile);
     try
       Worker.StartScanning; Worker.WaitFor; P := Worker.Progress;
-      Check(P.Done and not P.Cancelled and (P.Processed = 3) and
-        (P.Indexed = 2) and (P.WithoutDate = 1), 'recursive scan, overlapping roots, JPEG filtering and counters');
+      Check(P.Done and not P.Cancelled and (P.Processed = 6) and
+        (P.Indexed = 4) and (P.WithoutDate = 2) and (P.Errors = 0), 'mixed JPEG/PNG recursive scan, overlapping roots and counters');
     finally Worker.Free; end;
     Loaded := LoadIndex(OutputFile);
-    try Check(Loaded.Count = 2, 'worker atomically published index'); finally Loaded.Free; end;
+    try
+      Check(Loaded.Count = 4, 'one shared index contains both formats');
+      PNGCount := 0;
+      for I := 0 to Loaded.Count - 1 do
+        if SameText(ExtractFileExt(Loaded.PhotoAt(I).FileName), '.png') then Inc(PNGCount);
+      Check(PNGCount = 2, 'both PNG paths survive index save/load');
+      Items := Loaded.CandidatesForDistance(EncodeDate(2026, 8, 15), 0, '');
+      Check(Length(Items) = 2, 'date candidates mix JPEG and PNG');
+      Items := Loaded.AllCandidates('');
+      Check(Length(Items) = 4, 'random selection uses one common list');
+    finally Loaded.Free; end;
     Before := ReadTextFile(OutputFile);
     Worker := TIndexThread.Create(Folders, OutputFile);
     try
@@ -307,7 +439,9 @@ begin
   finally Folders.Free; end;
   DeleteFile(OutputFile);
   DeleteFile(Root + '/a.JPG'); DeleteFile(Child + '/b.jpeg'); DeleteFile(Child + '/c.jpg');
-  DeleteFile(Child + '/ignored.png'); RemoveDir(Child); RemoveDir(Root);
+  DeleteFile(Child + '/d.PNG'); DeleteFile(Child + '/e.png');
+  DeleteFile(Child + '/no-date.png'); DeleteFile(Child + '/ignored.gif');
+  RemoveDir(Child); RemoveDir(Root);
 end;
 
 procedure TestScheduleXML;
@@ -436,6 +570,7 @@ begin
   ForceDirectories(WorkDir);
   try
     TestExif;
+    TestPNGExif;
     TestSelectionAndStorage;
     TestManualCandidates;
     TestAllCandidates;

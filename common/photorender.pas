@@ -92,11 +92,11 @@ begin
   Temp := TargetFile + '.new';
   try
     WideFile := PhotoWide(Photo.FileName);
-    Check(GdipLoadImageFromFile(PWideChar(WideFile), Source), PhotoText('Открытие JPEG'));
-    Check(GdipGetImageWidth(Source, SW), PhotoText('Ширина JPEG'));
-    Check(GdipGetImageHeight(Source, SH), PhotoText('Высота JPEG'));
+    Check(GdipLoadImageFromFile(PWideChar(WideFile), Source), PhotoText('Открытие изображения'));
+    Check(GdipGetImageWidth(Source, SW), PhotoText('Ширина изображения'));
+    Check(GdipGetImageHeight(Source, SH), PhotoText('Высота изображения'));
     if (SW = 0) or (SH = 0) or (Int64(SW) * SH > 150000000) then
-      raise Exception.Create(PhotoText('Недопустимый размер JPEG (максимум 150 мегапикселей)'));
+      raise Exception.Create(PhotoText('Недопустимый размер изображения (максимум 150 мегапикселей)'));
     Check(GdipImageRotateFlip(Source, Rotation[Photo.Orientation]), PhotoText('Поворот по EXIF'));
     Check(GdipGetImageWidth(Source, SW), PhotoText('Ширина после поворота'));
     Check(GdipGetImageHeight(Source, SH), PhotoText('Высота после поворота'));
@@ -108,11 +108,12 @@ begin
     Y := (SH - SourceHeight) / 2;
     Check(GdipCreateBitmapFromScan0(W, H, 0, $26200A, nil, Bitmap), PhotoText('Создание копии'));
     Check(GdipGetImageGraphicsContext(Bitmap, Graphics), PhotoText('Создание холста'));
+    { Flatten PNG transparency onto an opaque black wallpaper background. }
     Check(GdipGraphicsClear(Graphics, $FF000000), PhotoText('Подготовка холста'));
     Check(GdipSetInterpolationMode(Graphics, 7), PhotoText('Качество масштабирования'));
     Check(GdipSetPixelOffsetMode(Graphics, 2), PhotoText('Выравнивание пикселей'));
     Check(GdipDrawImageRectRect(Graphics, Source, 0, 0, W, H,
-      X, Y, SourceWidth, SourceHeight, 2, nil, nil, nil), PhotoText('Масштабирование JPEG'));
+      X, Y, SourceWidth, SourceHeight, 2, nil, nil, nil), PhotoText('Масштабирование изображения'));
     Check(GdipCreateFontFamilyFromName(PWideChar(WideString('Segoe UI')), nil, Family), PhotoText('Шрифт'));
     FontSize := Max(18, H / 54);
     Margin := Max(12, H / 54);

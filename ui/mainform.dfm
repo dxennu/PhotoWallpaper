@@ -33,7 +33,7 @@ object MainWindow: TMainWindow
     Height = 20
     Top = 50
     Width = 840
-    Caption = 'JPEG из ваших папок · дата съёмки EXIF · оригиналы сохраняются без изменений'
+    Caption = 'JPEG и PNG из ваших папок · дата съёмки EXIF · оригиналы сохраняются без изменений'
   end
   object FolderGroup: TGroupBox
     Left = 16
@@ -126,7 +126,7 @@ object MainWindow: TMainWindow
       Width = 624
       Anchors = [akTop, akLeft, akRight]
       AutoSize = False
-      Caption = 'Обработано JPEG: 0   В индекс: 0   Без даты: 0   Ошибок: 0'
+      Caption = 'Обработано файлов: 0   В индекс: 0   Без даты: 0   Ошибок: 0'
       WordWrap = True
     end
     object IndexInfoLabel: TLabel

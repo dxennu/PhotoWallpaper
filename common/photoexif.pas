@@ -6,7 +6,7 @@ interface
 
 uses PhotoCompat, Classes, SysUtils, PhotoCore;
 
-{ Reads only JPEG headers. No external EXIF program or image decoding required. }
+{ Reads JPEG APP1 / PNG eXIf metadata without decoding image pixels. }
 function ReadPhotoExif(const FileName: string; out TakenAt: TDateTime;
   out Orientation: Integer): Boolean;
 
@@ -28,20 +28,21 @@ type
 
 function TExifReader.Has(Offset, Count: Int64): Boolean;
 begin
-  Result := (Offset <= Int64(Length(FData))) and
+  Result := (Offset >= 0) and (Count >= 0) and
+    (Offset <= Int64(Length(FData))) and
     (Count <= Int64(Length(FData)) - Offset);
 end;
 
 function TExifReader.U16(Offset: Int64): Word;
 begin
-  if not Has(Offset, 2) then raise EReadError.Create('EXIF: offset outside APP1');
+  if not Has(Offset, 2) then raise EReadError.Create('EXIF: offset outside metadata');
   if FLittle then Result := FData[Offset] or (Word(FData[Offset + 1]) shl 8)
   else Result := (Word(FData[Offset]) shl 8) or FData[Offset + 1];
 end;
 
 function TExifReader.U32(Offset: Int64): LongWord;
 begin
-  if not Has(Offset, 4) then raise EReadError.Create('EXIF: offset outside APP1');
+  if not Has(Offset, 4) then raise EReadError.Create('EXIF: offset outside metadata');
   if FLittle then Result := LongWord(U16(Offset)) or (LongWord(U16(Offset + 2)) shl 16)
   else Result := (LongWord(U16(Offset)) shl 16) or U16(Offset + 2);
 end;
@@ -94,10 +95,9 @@ begin
   Result := ParseCaptureDate(S, TakenAt);
 end;
 
-function ReadPhotoExif(const FileName: string; out TakenAt: TDateTime;
+function ReadJPEGExif(Stream: TStream; out TakenAt: TDateTime;
   out Orientation: Integer): Boolean;
 var
-  Stream: TFileStream;
   Reader: TExifReader;
   B, Marker, Hi, Lo: Byte;
   SegmentLength, DataLength: Integer;
@@ -106,7 +106,6 @@ begin
   Result := False;
   TakenAt := 0;
   Orientation := 1;
-  Stream := TFileStream.Create(FileName, fmOpenRead or fmShareDenyNone);
   Reader := TExifReader.Create;
   try
     if (Stream.Read(Hi, 1) <> 1) or (Stream.Read(Lo, 1) <> 1) then Exit;
@@ -141,8 +140,89 @@ begin
     end;
   finally
     Reader.Free;
-    Stream.Free;
   end;
+end;
+
+function BigEndian32(const Data: array of Byte; Offset: Integer): LongWord;
+begin
+  Result := (LongWord(Data[Offset]) shl 24) or
+    (LongWord(Data[Offset + 1]) shl 16) or
+    (LongWord(Data[Offset + 2]) shl 8) or Data[Offset + 3];
+end;
+
+function PNGCRCByte(CRC: LongWord; Value: Byte): LongWord;
+var I: Integer;
+begin
+  Result := CRC xor Value;
+  for I := 1 to 8 do
+    if (Result and 1) <> 0 then Result := (Result shr 1) xor $EDB88320
+    else Result := Result shr 1;
+end;
+
+function ReadPNGExif(Stream: TStream; out TakenAt: TDateTime;
+  out Orientation: Integer): Boolean;
+const
+  Signature: array[0..7] of Byte = ($89, $50, $4E, $47, $0D, $0A, $1A, $0A);
+  MaxExifBytes = 16 * 1024 * 1024;
+var Header: array[0..7] of Byte; StoredCRC: array[0..3] of Byte;
+  Data: TPhotoBytes; DataLength, CRC: LongWord; Name: string;
+  I: Integer; First: Boolean; Reader: TExifReader;
+begin
+  Result := False;
+  TakenAt := 0;
+  Orientation := 1;
+  if Stream.Read(Header, SizeOf(Header)) <> SizeOf(Header) then Exit;
+  for I := 0 to 7 do if Header[I] <> Signature[I] then Exit;
+  First := True;
+  while Stream.Size - Stream.Position >= 12 do
+  begin
+    Stream.ReadBuffer(Header, SizeOf(Header));
+    DataLength := BigEndian32(Header, 0);
+    if (DataLength > $7FFFFFFF) or
+      (Int64(DataLength) + 4 > Stream.Size - Stream.Position) then Exit;
+    SetString(Name, PAnsiChar(@Header[4]), 4);
+    if First and ((Name <> 'IHDR') or (DataLength <> 13)) then Exit;
+    First := False;
+    if Name = 'IEND' then Exit;
+    if Name = 'eXIf' then
+    begin
+      { PNG stores TIFF directly, without JPEG's Exif/NULL prefix. Bound the
+        allocation and verify this metadata chunk's CRC before trusting dates. }
+      if (DataLength < 8) or (DataLength > MaxExifBytes) then Exit;
+      SetLength(Data, Integer(DataLength));
+      Stream.ReadBuffer(Data[0], Length(Data));
+      Stream.ReadBuffer(StoredCRC, SizeOf(StoredCRC));
+      CRC := $FFFFFFFF;
+      for I := 4 to 7 do CRC := PNGCRCByte(CRC, Header[I]);
+      for I := 0 to Length(Data) - 1 do CRC := PNGCRCByte(CRC, Data[I]);
+      if (CRC xor $FFFFFFFF) <> BigEndian32(StoredCRC, 0) then Exit;
+      Reader := TExifReader.Create;
+      try Result := Reader.Parse(Data, TakenAt, Orientation);
+      finally Reader.Free; end;
+      Exit;
+    end;
+    { Skip compressed pixels and unrelated metadata, including PNG tIME.
+      Continue past IDAT: existing PNG encoders may place eXIf after it. }
+    Stream.Seek(Int64(DataLength) + 4, soCurrent);
+  end;
+end;
+
+function ReadPhotoExif(const FileName: string; out TakenAt: TDateTime;
+  out Orientation: Integer): Boolean;
+var Stream: TFileStream; Header: array[0..1] of Byte;
+begin
+  Result := False;
+  TakenAt := 0;
+  Orientation := 1;
+  Stream := TFileStream.Create(FileName, fmOpenRead or fmShareDenyNone);
+  try
+    if Stream.Read(Header, SizeOf(Header)) <> SizeOf(Header) then Exit;
+    Stream.Position := 0;
+    if (Header[0] = $FF) and (Header[1] = $D8) then
+      Result := ReadJPEGExif(Stream, TakenAt, Orientation)
+    else if (Header[0] = $89) and (Header[1] = $50) then
+      Result := ReadPNGExif(Stream, TakenAt, Orientation);
+  finally Stream.Free; end;
 end;
 
 end.
