@@ -141,6 +141,112 @@ begin
   finally Index.Free; end;
 end;
 
+procedure TestAllCandidates;
+const PhotoCount = 6;
+var Index: TPhotoIndex; P: TPhoto; Items: TIntegerArray;
+  Seen, FirstSeen: array[0..PhotoCount - 1] of Boolean;
+  I, Trial: Integer; PreviousSeed: Int64;
+  Valid, ReachedAll, LastIsFallback: Boolean;
+begin
+  PreviousSeed := RandSeed;
+  RandSeed := 24680;
+  Index := TPhotoIndex.Create;
+  try
+    Items := Index.AllCandidates('');
+    Check(Length(Items) = 0, 'all-photo selection handles an empty index');
+    P.FileName := WorkDir + 'random-0.jpg';
+    P.TakenAt := EncodeDate(2018, 11, 14); P.Orientation := 1;
+    Index.Add(P);
+    Items := Index.AllCandidates(P.FileName);
+    Check((Length(Items) = 1) and (Items[0] = 0), 'all-photo selection can reuse the only photo');
+    for I := 1 to PhotoCount - 1 do
+    begin
+      P.FileName := WorkDir + 'random-' + IntToStr(I) + '.jpg';
+      if I < 4 then P.TakenAt := EncodeDate(2015 + I, 1, 1)
+      else if I = 4 then P.TakenAt := EncodeDate(2020, 2, 29)
+      else P.TakenAt := EncodeDate(2025, 12, 31);
+      Index.Add(P);
+    end;
+    Items := Index.AllCandidates('');
+    Check(Length(Items) = PhotoCount, 'all-photo selection includes every indexed photo across dates and years');
+    FillChar(FirstSeen, SizeOf(FirstSeen), 0);
+    Valid := True;
+    for Trial := 1 to 200 do
+    begin
+      Items := Index.AllCandidates('');
+      FillChar(Seen, SizeOf(Seen), 0);
+      if Length(Items) <> PhotoCount then Valid := False;
+      for I := 0 to High(Items) do
+        if (Items[I] < 0) or (Items[I] >= PhotoCount) then Valid := False
+        else if Seen[Items[I]] then Valid := False
+        else Seen[Items[I]] := True;
+      if (Length(Items) > 0) and (Items[0] >= 0) and (Items[0] < PhotoCount) then
+        FirstSeen[Items[0]] := True;
+    end;
+    Check(Valid, 'all-photo candidates contain no duplicates or invalid positions');
+    ReachedAll := True;
+    for I := 0 to PhotoCount - 1 do ReachedAll := ReachedAll and FirstSeen[I];
+    Check(ReachedAll, 'random selection can start with every photo including other dates');
+    LastIsFallback := True;
+    for Trial := 1 to 50 do
+    begin
+      Items := Index.AllCandidates(WorkDir + 'random-2.jpg');
+      LastIsFallback := LastIsFallback and (Length(Items) = PhotoCount) and
+        (Items[0] <> 2) and (Items[High(Items)] = 2);
+    end;
+    Check(LastIsFallback, 'all-photo selection keeps the previous image last for unavailable-file fallback');
+    Items := Index.CandidatesForDistance(EncodeDate(2026, 11, 14), 0, '');
+    Check((Length(Items) = 1) and (Items[0] = 0), 'date selection still uses only the matching day after all-photo shuffling');
+  finally
+    Index.Free;
+    RandSeed := PreviousSeed;
+  end;
+end;
+
+procedure TestSettings;
+var Settings, Loaded: TAppSettings; FileName: string;
+begin
+  FileName := AppFile(SettingsName);
+  { The runners place this executable in build/tests-*. Never overwrite a user's settings. }
+  if FileExists(FileName) then
+    raise Exception.Create('Run core tests in a directory without settings.json: ' + FileName);
+  try
+    Settings := LoadSettings;
+    try
+      Check(not Settings.RandomFromAll and not Settings.AutoEnabled and (Settings.Mode = cmDaily),
+        'new installation defaults to date selection and disabled automation');
+    finally Settings.Free; end;
+    AtomicWriteText(FileName,
+      '{"version":1,"mode":"three-hours","auto_enabled":true,"folders":["C:\\Photos"]}');
+    Settings := LoadSettings;
+    try
+      Check(not Settings.RandomFromAll and Settings.AutoEnabled and
+        (Settings.Mode = cmThreeHours) and (Settings.Folders[0] = 'C:\Photos'),
+        'legacy settings without random_from_all retain the date-based mode');
+      Settings.RandomFromAll := True;
+      SaveSettings(Settings);
+      Loaded := LoadSettings;
+      try
+        Check(Loaded.RandomFromAll and Loaded.AutoEnabled and
+          (Loaded.Mode = cmThreeHours) and (Loaded.Folders[0] = 'C:\Photos'),
+          'all-photo choice survives a restart without changing timing or folders');
+      finally Loaded.Free; end;
+      Settings.RandomFromAll := False;
+      Loaded := LoadSettings;
+      try Check(Loaded.RandomFromAll, 'unsaved UI settings do not affect the stored selection mode');
+      finally Loaded.Free; end;
+      Settings.Mode := cmDaily;
+      SaveSettings(Settings);
+      Loaded := LoadSettings;
+      try Check(not Loaded.RandomFromAll and (Loaded.Mode = cmDaily),
+        'saving the unchecked option restores date selection');
+      finally Loaded.Free; end;
+    finally Settings.Free; end;
+  finally
+    DeleteFile(FileName);
+  end;
+end;
+
 procedure TestTiming;
 var S: TAppState; T, UTC: TDateTime;
 begin
@@ -341,6 +447,8 @@ begin
     TestExif;
     TestSelectionAndStorage;
     TestManualCandidates;
+    TestAllCandidates;
+    TestSettings;
     TestTiming;
     TestJSON;
     TestSharedText;

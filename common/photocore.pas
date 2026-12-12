@@ -33,6 +33,7 @@ type
     Folders: TStringList;
     Mode: TChangeMode;
     AutoEnabled: Boolean;
+    RandomFromAll: Boolean;
     constructor Create;
     destructor Destroy; override;
   end;
@@ -42,6 +43,7 @@ type
     FCount: Integer;
     FBuckets: array[1..CalendarDays] of TIntegerArray;
     FBucketCount: array[1..CalendarDays] of Integer;
+    procedure ShuffleCandidates(var Items: TIntegerArray; const LastSource: string);
   public
     IndexedAt: string;
     FoundCount, NoDateCount, ErrorCount: Integer;
@@ -49,6 +51,7 @@ type
     function PhotoAt(N: Integer): TPhoto;
     function DayCount(Day: Integer): Integer;
     function DayItems(Day: Integer): TIntegerArray;
+    function AllCandidates(const LastSource: string): TIntegerArray;
     function CandidatesForDistance(Today: TDateTime; Distance: Integer;
       const LastSource: string): TIntegerArray;
     property Count: Integer read FCount;
@@ -84,6 +87,7 @@ begin
   Folders := TStringList.Create;
   Mode := cmDaily;
   AutoEnabled := False;
+  RandomFromAll := False;
 end;
 
 destructor TAppSettings.Destroy;
@@ -206,7 +210,7 @@ end;
 
 function TPhotoIndex.CandidatesForDistance(Today: TDateTime; Distance: Integer;
   const LastSource: string): TIntegerArray;
-var Target, D, I, J, K, N, Temp: Integer;
+var Target, D, I, K, N: Integer;
 begin
   Result := nil;
   Target := DateCalendarDay(Today);
@@ -222,16 +226,32 @@ begin
         Result[K] := FBuckets[D][I];
         Inc(K);
       end;
+  ShuffleCandidates(Result, LastSource);
+end;
+
+function TPhotoIndex.AllCandidates(const LastSource: string): TIntegerArray;
+var I: Integer;
+begin
+  { One entry per photo, so days with fewer photos are not overrepresented. }
+  SetLength(Result, FCount);
+  for I := 0 to FCount - 1 do Result[I] := I;
+  ShuffleCandidates(Result, LastSource);
+end;
+
+procedure TPhotoIndex.ShuffleCandidates(var Items: TIntegerArray; const LastSource: string);
+var I, J, N, Temp: Integer;
+begin
+  N := Length(Items);
   for I := N - 1 downto 1 do
   begin
     J := Random(I + 1);
-    Temp := Result[I]; Result[I] := Result[J]; Result[J] := Temp;
+    Temp := Items[I]; Items[I] := Items[J]; Items[J] := Temp;
   end;
   { Keep the previous image as a fallback if every other file is unavailable. }
   for I := 0 to N - 2 do
-    if SameFileName(FPhotos[Result[I]].FileName, LastSource) then
+    if SameFileName(FPhotos[Items[I]].FileName, LastSource) then
     begin
-      Temp := Result[I]; Result[I] := Result[N - 1]; Result[N - 1] := Temp;
+      Temp := Items[I]; Items[I] := Items[N - 1]; Items[N - 1] := Temp;
       Break;
     end;
 end;

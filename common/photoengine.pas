@@ -14,7 +14,7 @@ uses DateUtils, PhotoStorage, PhotoPlatform, PhotoRender, PhotoScheduler;
 
 function RunWallpaper(Reason: TRunReason; out MessageText: string): Boolean;
 var Lock: TAppMutex; Settings: TAppSettings; State: TAppState;
-  Index: TPhotoIndex; Candidates: TIntegerArray; D, I, Slot: Integer;
+  Index: TPhotoIndex; Candidates: TIntegerArray; D, I, Slot, LastDistance: Integer;
   Photo: TPhoto; Target, LastError: string; LocalNow, UTCNow: TDateTime;
   Rendered: Boolean;
 begin
@@ -50,9 +50,12 @@ begin
         Slot := 1 - State.WallpaperSlot;
         Target := AppFile(Format('wallpaper-%d.bmp', [Slot]));
         LastError := '';
-        for D := 0 to CalendarDays div 2 do
+        if Settings.RandomFromAll then LastDistance := 0
+        else LastDistance := CalendarDays div 2;
+        for D := 0 to LastDistance do
         begin
-          Candidates := Index.CandidatesForDistance(LocalNow, D, State.LastSource);
+          if Settings.RandomFromAll then Candidates := Index.AllCandidates(State.LastSource)
+          else Candidates := Index.CandidatesForDistance(LocalNow, D, State.LastSource);
           for I := 0 to High(Candidates) do
           begin
             Photo := Index.PhotoAt(Candidates[I]);

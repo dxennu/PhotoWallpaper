@@ -29,6 +29,7 @@ type
     IndexInfoLabel: TLabel;
     LogButton: TButton;
     ModeCombo: TComboBox;
+    RandomFromAllCheck: TCheckBox;
     ModeLabel: TLabel;
     ProgressBar: TProgressBar;
     ProgressLabel: TLabel;
@@ -111,6 +112,7 @@ begin
     try
       FolderList.Items.Assign(Settings.Folders);
       ModeCombo.ItemIndex := Ord(Settings.Mode);
+      RandomFromAllCheck.Checked := Settings.RandomFromAll;
       FAutoEnabled := Settings.AutoEnabled;
     finally Settings.Free; end;
     FreeAndNil(FIndex);
@@ -248,6 +250,7 @@ begin
   ChangeButton.Enabled := not Value;
   if FTray <> nil then FTray.ChangeEnabled := not Value;
   ModeCombo.Enabled := not Value;
+  RandomFromAllCheck.Enabled := not Value;
   EnableAutoButton.Enabled := not Value;
   CancelIndexButton.Enabled := Value;
   ProgressBar.Visible := Value;
@@ -307,6 +310,7 @@ begin
       PreviousSettings := LoadSettings;
       Settings.Folders.Assign(FolderList.Items);
       Settings.Mode := TChangeMode(ModeCombo.ItemIndex);
+      Settings.RandomFromAll := RandomFromAllCheck.Checked;
       Settings.AutoEnabled := AutoEnabled;
       if AutoEnabled then State := LoadState else State := EmptyState;
       try

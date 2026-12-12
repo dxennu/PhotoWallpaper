@@ -116,6 +116,7 @@ begin
       if Mode = 'three-hours' then Result.Mode := cmThreeHours
       else if Mode <> 'daily' then raise EReadError.Create(PhotoText('Неизвестный режим смены обоев'));
       Result.AutoEnabled := Obj.Get('auto_enabled', False);
+      Result.RandomFromAll := Obj.Get('random_from_all', False);
       Arr := Obj.Arrays['folders'];
       for I := 0 to Arr.Count - 1 do Result.Folders.Add(Arr.Strings[I]);
     finally
@@ -136,6 +137,7 @@ begin
     if Settings.Mode = cmDaily then Obj.Add('mode', 'daily')
     else Obj.Add('mode', 'three-hours');
     Obj.Add('auto_enabled', Settings.AutoEnabled);
+    Obj.Add('random_from_all', Settings.RandomFromAll);
     Arr := TJSONArray.Create;
     Obj.Add('folders', Arr);
     for I := 0 to Settings.Folders.Count - 1 do Arr.Add(Settings.Folders[I]);

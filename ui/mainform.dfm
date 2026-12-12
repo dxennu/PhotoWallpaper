@@ -165,24 +165,36 @@ object MainWindow: TMainWindow
       Style = csDropDownList
       TabOrder = 0
     end
+    object RandomFromAllCheck: TCheckBox
+      Left = 12
+      Height = 20
+      Top = 64
+      Width = 624
+      Anchors = [akTop, akLeft, akRight]
+      Caption = 'Выбирать случайно фото из всего списка, игнорировать дату'
+      Checked = False
+      Hint = 'После изменения нажмите «Сохранить настройки».'
+      ShowHint = True
+      TabOrder = 1
+    end
     object EnableAutoButton: TButton
       Left = 12
-      Height = 36
-      Top = 78
+      Height = 32
+      Top = 90
       Width = 306
       Caption = 'Добавить в планировщик'
       OnClick = EnableAutoButtonClick
-      TabOrder = 1
+      TabOrder = 2
     end
     object DisableAutoButton: TButton
       Left = 330
-      Height = 36
-      Top = 78
+      Height = 32
+      Top = 90
       Width = 306
       Anchors = [akTop, akRight]
       Caption = 'Убрать из планировщика и выйти'
       OnClick = DisableAutoButtonClick
-      TabOrder = 2
+      TabOrder = 3
     end
     object SaveButton: TButton
       Left = 448
@@ -192,7 +204,7 @@ object MainWindow: TMainWindow
       Anchors = [akTop, akRight]
       Caption = 'Сохранить настройки'
       OnClick = SaveButtonClick
-      TabOrder = 3
+      TabOrder = 4
     end
   end
   object DatesGroup: TGroupBox
